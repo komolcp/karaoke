@@ -10,7 +10,13 @@ const TOPIC = (code) => 'karaoke-room-' + code;
 /* ---------------- transports ---------------- */
 class SupabaseTransport {
   constructor() {
-    this.client = new RealtimeClient(SUPABASE_URL.replace(/^http/, 'ws') + '/realtime/v1', { params: { apikey: SUPABASE_KEY, eventsPerSecond: 20 } });
+    // worker: heartbeats run in a Web Worker so background tabs / dimmed screens don't get dropped
+    this.client = new RealtimeClient(SUPABASE_URL.replace(/^http/, 'ws') + '/realtime/v1', {
+      params: { apikey: SUPABASE_KEY }, heartbeatIntervalMs: 15000, worker: typeof Worker !== 'undefined',
+      reconnectAfterMs: (n) => [500, 1000, 2000, 4000][n - 1] || 5000,
+    });
+  }
+  ensureSocket() { try { if (!this.client.isConnected()) this.client.connect(); } catch { }
   }
   join(code, id, meta, { onMsg, onPresence, onStatus }) {
     const ch = this.client.channel(TOPIC(code), { config: { broadcast: { self: false, ack: false }, presence: { key: id } } });
@@ -117,6 +123,53 @@ export class Room {
     this.role = 'master'; this.roomCode = me.code; this.term = 0;
     this.members = []; this.conn = null; this.status = 'connecting'; this.lost = false;
     this.knownTerm = 0; this.lostTimer = null; this.tickTimer = null; this.stateTimer = null; this.pendingReq = false;
+    this.lastIn = Date.now(); this.lastOk = Date.now(); this.pending = new Map(); this.seenCids = [];
+    this.rejoining = false;
+    // watchdog: notice a silent / half-dead connection and rejoin by itself
+    setInterval(() => this.watch(), 3000);
+    const wake = () => { if (document.visibilityState !== 'hidden') this.check('wake'); };
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('online', () => this.check('online'));
+    window.addEventListener('pageshow', wake);
+    window.addEventListener('focus', wake);
+  }
+
+  /* ---------------- connection health ---------------- */
+  watch() {
+    if (!this.conn || this.rejoining) return;
+    const now = Date.now();
+    if (this.status === 'SUBSCRIBED') this.lastOk = now;
+    // copies ping the master so both sides can tell the link is alive
+    if (this.isCopy) this.send('ping', {});
+    const others = this.members.filter((m) => m.id !== this.id).length;
+    let why = null;
+    if (this.status !== 'SUBSCRIBED' && now - this.lastOk > 10000) why = 'status ' + this.status;
+    else if (this.isCopy && this.masterMember() && now - this.lastIn > 9000) why = 'no data from master';
+    else if (!this.isCopy && others > 0 && now - this.lastIn > 10000 && now - (this.lastRejoin || 0) > 30000) why = 'no data from copies';
+    if (why) this.rejoin(why);
+  }
+  check(reason) {
+    if (this.tr.ensureSocket) this.tr.ensureSocket();
+    if (!this.conn || this.rejoining) return;
+    const others = this.members.filter((m) => m.id !== this.id).length;
+    if (this.status !== 'SUBSCRIBED' || ((this.isCopy || others > 0) && Date.now() - this.lastIn > 5000)) this.rejoin(reason);
+    else if (this.isCopy) this.send('hello', {});
+  }
+  async rejoin(why) {
+    if (this.rejoining) return;
+    this.rejoining = true; this.lastRejoin = Date.now();
+    try { console.warn('[room] rejoin:', why); window.__karaoke && window.__karaoke.log.push([Date.now() % 100000, 'rejoin', why]); } catch { }
+    try {
+      if (this.tr.ensureSocket) this.tr.ensureSocket();
+      const role = this.role, code = this.roomCode, term = this.term;
+      await this.enter(code, role);
+      this.term = Math.max(this.term, term);
+      if (this.conn) this.conn.track(this.meta());
+      this.lastIn = Date.now();
+      if (this.isCopy) this.send('hello', {}); else this.stateChanged();
+      for (const [cid, p] of this.pending) this.send('cmd', p.msg); // resend unanswered commands
+    } catch (e) { /* next watchdog round retries */ }
+    finally { this.rejoining = false; }
   }
 
   meta() { return { id: this.id, name: this.name, role: this.role, term: this.term, since: this.since || Date.now() }; }
@@ -127,7 +180,9 @@ export class Room {
 
   async enter(code, role) {
     await this.close();
-    this.roomCode = code; this.role = role; this.since = Date.now(); this.members = [];
+    const same = this.since && role === this.role && code === this.roomCode;
+    this.roomCode = code; this.role = role; this.since = same ? this.since : Date.now(); this.members = [];
+    this.lastIn = Date.now();
     if (role === 'master') { this.term = Math.max(this.term, 1); }
     const gen = (this.gen = (this.gen || 0) + 1);
     const h = {
@@ -207,7 +262,7 @@ export class Room {
   startTicks() {
     clearInterval(this.tickTimer);
     this.tickTimer = setInterval(() => {
-      if (this.isCopy || !this.conn || this.members.length < 2) return;
+      if (this.isCopy || !this.conn || (this.members.length < 2 && Date.now() - this.lastIn > 10000)) return;
       const s = this.app.snapshot();
       this.send('tick', { uid: s.current && s.current.uid, pos: s.pos, playing: s.playing, rate: s.rate, key: s.key, term: this.term });
     }, 500);
@@ -227,7 +282,22 @@ export class Room {
   }
 
   /* ---- copy side ---- */
-  cmd(a, args) { this.send('cmd', { a, args: args || {} }); }
+  cmd(a, args) {
+    const cid = Math.random().toString(36).slice(2, 10);
+    const msg = { a, args: args || {}, cid };
+    const p = { msg, tries: 1 };
+    this.pending.set(cid, p);
+    this.send('cmd', msg);
+    const retry = () => {
+      if (!this.pending.has(cid)) return;
+      if (p.tries >= 8) { this.pending.delete(cid); this.app.onCmdFailed && this.app.onCmdFailed(a); this.rejoin('command not acknowledged'); return; }
+      p.tries++;
+      if (p.tries === 3) this.rejoin('command retry');
+      else this.send('cmd', msg);
+      p.timer = setTimeout(retry, 2500);
+    };
+    p.timer = setTimeout(retry, 2500);
+  }
   requestMaster() { this.pendingReq = true; this.send('req', {}); this.app.onChange(); }
   claimMaster() {
     const term = Math.max(this.knownTerm, this.term) + 1;
@@ -246,6 +316,9 @@ export class Room {
 
   /* ---- incoming ---- */
   onMsg(e, d) {
+    this.lastIn = Date.now();
+    if (e === 'ping') return;
+    if (e === 'ack') { if (d.to === this.id) { const p = this.pending.get(d.cid); if (p) { clearTimeout(p.timer); this.pending.delete(d.cid); } } return; }
     try { const L = window.__karaoke && window.__karaoke.log; if (L && e !== 'tick') { L.push([Date.now() % 100000, 'in', e, d.fromName || '']); if (L.length > 200) L.shift(); } } catch { }
     if (e === 'hello' && !this.isCopy) { this.stateChanged(); return; }
     if (e === 'state' && this.isCopy) {
@@ -261,7 +334,15 @@ export class Room {
       this.app.tick(d);
       return;
     }
-    if (e === 'cmd' && !this.isCopy) { this.app.onCmd(d.a, d.args || {}, d.fromName); return; }
+    if (e === 'cmd' && !this.isCopy) {
+      if (d.cid) {
+        this.send('ack', { to: d.from, cid: d.cid });
+        if (this.seenCids.includes(d.cid)) return; // retry of a command already done
+        this.seenCids.push(d.cid); if (this.seenCids.length > 200) this.seenCids.shift();
+      }
+      this.app.onCmd(d.a, d.args || {}, d.fromName);
+      return;
+    }
     if (e === 'req' && !this.isCopy) { this.app.onRequest(d.from, d.fromName); return; }
     if (e === 'deny' && d.to === this.id) { this.pendingReq = false; this.app.onDenied(); this.app.onChange(); return; }
     if (e === 'grant') {
@@ -269,7 +350,7 @@ export class Room {
       if (d.to === this.id) this.becomeMaster(d.term, d.snap);
       return;
     }
-    if (!['hello', 'state', 'tick', 'cmd', 'req', 'deny', 'grant', 'claim'].includes(e)) { this.app.onOther && this.app.onOther(e, d); return; }
+    if (!['hello', 'state', 'tick', 'cmd', 'req', 'deny', 'grant', 'claim', 'ping', 'ack'].includes(e)) { this.app.onOther && this.app.onOther(e, d); return; }
     if (e === 'claim') {
       if (d.term > this.knownTerm || (d.term === this.knownTerm && !this.isCopy && d.from < this.id)) {
         this.knownTerm = d.term;

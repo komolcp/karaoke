@@ -17,6 +17,11 @@ const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
+  if (u.pathname === '/rt-kill') { // test hook: make a device's realtime link half-dead
+    let n = 0;
+    for (const set of topics.values()) for (const c of set) if (c.meta && c.meta.id === u.searchParams.get('id')) { c.dead = true; n++; }
+    res.writeHead(200); return res.end(String(n));
+  }
   if (u.pathname === '/exec' && req.method === 'POST') {
     let body = '';
     req.on('data', (c) => (body += c));
@@ -60,7 +65,8 @@ wss.on('connection', (ws) => {
       presence(m.topic);
     } else if (m.t === 'track') { ws.meta = m.meta; presence(ws.topic); }
     else if (m.t === 'msg') {
-      for (const c of topics.get(ws.topic) || []) if (c !== ws && c.readyState === 1) c.send(JSON.stringify({ t: 'msg', e: m.e, d: m.d }));
+      if (ws.dead) return; // half-dead link: messages silently vanish
+      for (const c of topics.get(ws.topic) || []) if (c !== ws && !c.dead && c.readyState === 1) c.send(JSON.stringify({ t: 'msg', e: m.e, d: m.d }));
     }
   });
   ws.on('close', () => { const set = topics.get(ws.topic); if (set) { set.delete(ws); presence(ws.topic); } });
