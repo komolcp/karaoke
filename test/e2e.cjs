@@ -11,6 +11,8 @@ async function setup(ctx) {
   await ctx.addInitScript(() => {
     localStorage.setItem('k.driveBase', JSON.stringify('http://localhost:8787/drive/v3/files'));
     localStorage.setItem('k.devAllowAnyUrl', 'true');
+    localStorage.setItem('k.rtMock', JSON.stringify('ws://localhost:8787/rt'));
+    if (!localStorage.getItem('k.url')) localStorage.setItem('k.url', JSON.stringify('http://localhost:8787/exec'));
   });
 }
 
@@ -25,7 +27,6 @@ async function setup(ctx) {
   await page.goto(BASE);
   await page.waitForSelector('#connect:not([hidden])');
   await shot(page, 'w0-connect');
-  await page.fill('#cUrl', 'http://localhost:8787/exec');
   await page.fill('#cPin', '9999');
   await page.click('#btnConnect');
   await page.waitForTimeout(800);

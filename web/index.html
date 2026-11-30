@@ -29,6 +29,7 @@
     <button data-f="hist">ล่าสุด</button>
   </nav>
   <div class="topbtns">
+    <button id="roomChip" class="roomchip" title="ระบบห้อง">…</button>
     <button id="btnSettings" class="ghost" title="ตั้งค่า">⚙<span class="lbl"> ตั้งค่า</span></button>
   </div>
 </header>
@@ -101,11 +102,13 @@
 <!-- first-run connect screen -->
 <div class="modal" id="connect" hidden>
   <div class="sheet narrow">
-    <div class="sheet-head"><h2>เชื่อมต่อคลังเพลง Google Drive</h2></div>
+    <div class="sheet-head"><h2>เข้าใช้คลังเพลง</h2></div>
     <div class="sheet-body">
-      <p class="hint">ใส่ URL ของ Apps Script (Web app) และรหัสผ่าน PIN ที่ตั้งไว้ในโค้ด ทุกเครื่องใช้ค่าชุดเดียวกัน</p>
-      <label class="field"><span>URL ของ Web app</span><input id="cUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>
+      <p class="hint">ใส่ PIN ของคลังเพลง (ใส่ครั้งเดียว เครื่องนี้จะจำไว้)</p>
       <label class="field"><span>รหัสผ่าน (PIN)</span><input id="cPin" type="password" inputmode="text" autocomplete="off"></label>
+      <details class="adv"><summary>ขั้นสูง: เปลี่ยน URL ของ Apps Script</summary>
+        <label class="field"><span>URL ของ Web app</span><input id="cUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>
+      </details>
       <div class="row"><button id="btnConnect" class="primary wide">เชื่อมต่อ</button></div>
       <p class="err" id="cErr"></p>
       <p class="hint">ยังไม่มี URL? ดูวิธีติดตั้งได้ที่ <a href="https://github.com/komolcp/karaoke#readme" target="_blank" rel="noopener">คู่มือการติดตั้ง</a></p>
@@ -169,6 +172,31 @@
     </div>
   </div>
 </div>
+
+<div class="modal" id="roomModal" hidden>
+  <div class="sheet narrow">
+    <div class="sheet-head"><h2>ระบบห้อง Master / Copy</h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-body" id="roomBody"></div>
+  </div>
+</div>
+
+<div class="modal" id="reqModal" hidden>
+  <div class="sheet narrow">
+    <div class="sheet-head"><h2>👑 ขอเป็น Master</h2></div>
+    <div class="sheet-body">
+      <p id="reqText" class="big"></p>
+      <p class="hint">ถ้ายอมรับ เสียงเพลงจะย้ายไปออกที่เครื่องนั้น และเครื่องนี้จะเป็น Copy</p>
+      <div class="row"><button id="reqYes" class="primary">ยอมรับ</button><button id="reqNo">ปฏิเสธ</button></div>
+    </div>
+  </div>
+</div>
+
+<div class="lostbar" id="lostBar" hidden>
+  <span>⚠ เครื่อง Master หลุดการเชื่อมต่อ</span>
+  <button id="btnClaim" class="primary">รับสิทธิ์ Master</button>
+</div>
+
+<button class="audiogate" id="audioGate" hidden>🔊 แตะเพื่อเปิดเสียง</button>
 
 <div id="toasts"></div>
 <script src="app.js"></script>

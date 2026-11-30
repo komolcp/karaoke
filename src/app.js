@@ -2,8 +2,11 @@ import { Engine } from './engine.js';
 import { Stage, W, H } from './stage.js';
 import { Backend, LS, clearSongCache, storageInfo } from './drive.js';
 import { loadMidiSong, parseLrc } from './formats.js';
+import { Room } from './room.js';
 
-const APP_VERSION = '2.0.0';
+const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
+
+const APP_VERSION = '2.1.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -37,7 +40,7 @@ function toast(msg, opts = {}) {
 
 /* ---------------- connection ---------------- */
 function showConnect(err) {
-  $('cUrl').value = LS.get('url', ''); $('cPin').value = LS.get('pin', '');
+  $('cUrl').value = LS.get('url', '') || DEFAULT_URL; $('cPin').value = LS.get('pin', '');
   $('cErr').textContent = err || '';
   $('connect').hidden = false;
 }
@@ -154,14 +157,47 @@ function openSongMenu(s) {
   $('songMenu').hidden = false;
 }
 
+/* ---------------- room routing ---------------- */
+// Every action goes through act(): on a Copy it is sent to the Master; on the Master it runs here.
+let room = null;
+const isCopy = () => !!(room && room.isCopy);
+function act(a, args = {}) {
+  if (isCopy()) {
+    room.cmd(a, args);
+    if (a === 'add') toast(`ส่งเข้าคิวแล้ว: ${args.song.title}`, { ms: 1600 });
+    return;
+  }
+  exec(a, args);
+}
+function exec(a, args = {}, from = null) {
+  switch (a) {
+    case 'add': addToQueue(args.song, args.now, from); break;
+    case 'remove': { const i = queue.findIndex((x) => x.uid === args.uid); if (i >= 0) { queue.splice(i, 1); renderQueue(); } break; }
+    case 'move': { const i = queue.findIndex((x) => x.uid === args.uid); if (i >= 0) moveQ(i, args.to); break; }
+    case 'playNow': { const i = queue.findIndex((x) => x.uid === args.uid); if (i >= 0) { const [x] = queue.splice(i, 1); queue.unshift(x); playNext(); } break; }
+    case 'clear': queue = []; renderQueue(); break;
+    case 'next': playNext(); break;
+    case 'stop': stopAll(); break;
+    case 'pause': if (engine.kind) engine.togglePause(); else if (queue.length) playNext(); break;
+    case 'seek': engine.time = args.t; break;
+    case 'key': changeKey(args.d); break;
+    case 'rate': changeRate(args.d); break;
+    case 'melody': toggleMelody(); break;
+    case 'rec': toggleRecord(); break;
+  }
+  room && room.stateChanged();
+}
+
 /* ---------------- queue ---------------- */
-const slim = (s) => ({ id: s.id, ext: s.ext, kind: s.kind, code: s.code, title: s.title, artist: s.artist, key: s.key, modified: s.modified, lyrId: s.lyrId, curId: s.curId, lrcId: s.lrcId, size: s.size });
-function saveQueue() { LS.set('queue', queue.map(slim)); }
-function addToQueue(s, playNow = false) {
+const uid = () => Math.random().toString(36).slice(2, 10);
+const slim = (s) => ({ uid: s.uid || uid(), id: s.id, ext: s.ext, kind: s.kind, code: s.code, title: s.title, artist: s.artist, key: s.key, modified: s.modified, lyrId: s.lyrId, curId: s.curId, lrcId: s.lrcId, size: s.size });
+function saveQueue() { if (!isCopy()) LS.set('queue', queue.map(slim)); }
+function addToQueue(s, playNow = false, from = null) {
   if (!s) return;
-  if (playNow) { queue.unshift(slim(s)); renderQueue(); playNext(); return; }
-  queue.push(slim(s)); renderQueue();
-  toast(`เข้าคิว: ${s.title}`, { ms: 1600 });
+  const item = slim({ ...s, uid: null });
+  if (playNow) { queue.unshift(item); renderQueue(); playNext(); return; }
+  queue.push(item); renderQueue();
+  toast(from ? `${from} เพิ่มเพลง: ${s.title}` : `เข้าคิว: ${s.title}`, { ms: 1800 });
   if (!current && !busy) playNext();
   else prefetchNext();
 }
@@ -175,20 +211,21 @@ function renderQueue() {
     li.innerHTML = `<div class="qt"><b></b><small></small></div><span class="qbtns">${coarse ? '<button class="link qup" title="เลื่อนขึ้น">▲</button>' : ''}<button class="qx link" title="ลบออกจากคิว">✕</button></span>`;
     li.querySelector('b').textContent = s.title;
     li.querySelector('small').textContent = [s.artist, KIND_LABEL[s.kind], s.code].filter(Boolean).join(' • ');
-    li.querySelector('.qx').onclick = (e) => { e.stopPropagation(); queue.splice(i, 1); renderQueue(); };
-    const up = li.querySelector('.qup'); if (up) up.onclick = (e) => { e.stopPropagation(); moveQ(i, i - 1); };
+    li.querySelector('.qx').onclick = (e) => { e.stopPropagation(); act('remove', { uid: s.uid }); };
+    const up = li.querySelector('.qup'); if (up) up.onclick = (e) => { e.stopPropagation(); act('move', { uid: s.uid, to: i - 1 }); };
     li.onclick = () => { qSel = i; renderQueue(); };
-    li.ondblclick = () => { const [x] = queue.splice(i, 1); queue.unshift(x); playNext(); };
-    li.ondragstart = (e) => { e.dataTransfer.setData('text/plain', i); li.classList.add('drag'); };
+    li.ondblclick = () => act('playNow', { uid: s.uid });
+    li.ondragstart = (e) => { e.dataTransfer.setData('text/plain', s.uid); li.classList.add('drag'); };
     li.ondragend = () => li.classList.remove('drag');
     li.ondragover = (e) => e.preventDefault();
-    li.ondrop = (e) => { e.preventDefault(); moveQ(+e.dataTransfer.getData('text/plain'), i); };
+    li.ondrop = (e) => { e.preventDefault(); act('move', { uid: e.dataTransfer.getData('text/plain'), to: i }); };
     ol.append(li);
   });
   $('qCount').textContent = queue.length; $('mqCount').textContent = queue.length;
   $('qEmpty').hidden = queue.length > 0;
   stage.next = queue[0] ? `${queue[0].title}${queue[0].artist ? ' – ' + queue[0].artist : ''}` : null;
   saveQueue();
+  if (room && !isCopy()) room.stateChanged();
 }
 let prefetching = null;
 function prefetchNext() {
@@ -209,45 +246,59 @@ async function playNext() {
   if (!s) { stopAll(); return; }
   await playSong(s);
 }
-async function playSong(s) {
+async function loadSongData(s, prog) {
+  if (!be) throw new Error('ยังไม่ได้เชื่อมต่อคลังเพลง');
+  if (WEB_UNPLAYABLE.includes(s.ext)) throw new Error(`ไฟล์ ${s.ext.toUpperCase()} เล่นบนเว็บไม่ได้ ต้องแปลงเป็น MP4 ก่อน (ใช้โปรแกรมบน Windows)`);
+  if (s.kind === 'midi') {
+    const [main, lyr, cur] = await Promise.all([
+      be.file(s.id, s.modified, prog),
+      s.lyrId ? be.file(s.lyrId, s.modified) : null,
+      s.curId ? be.file(s.curId, s.modified) : null,
+    ]);
+    const song = loadMidiSong({ ext: s.ext, main, lyr, cur, meta: { title: s.title, artist: s.artist, key: s.key, code: s.code } });
+    song.id = s.id;
+    return song;
+  }
+  const [bytes, lrc] = await Promise.all([be.file(s.id, s.modified, prog), s.lrcId ? be.file(s.lrcId, s.modified).catch(() => null) : null]);
+  if (mediaUrl) URL.revokeObjectURL(mediaUrl);
+  mediaUrl = URL.createObjectURL(new Blob([bytes], { type: MIME[s.ext] || '' }));
+  return { kind: s.kind, id: s.id, title: s.title, artist: s.artist, code: s.code, key: s.key, url: mediaUrl, lyrics: lrc ? parseLrc(lrc) : [] };
+}
+/** opts: {startAt, paused, key, rate} (used when this device takes over as Master mid-song) */
+async function playSong(s, opts = {}) {
   const token = ++playToken;
   busy = true;
-  engine.cancel(); current = null; stage.setSong(null);
+  engine.cancel(); stopFollow(); current = null; stage.setSong(null);
   loadingMsg = 'กำลังโหลด… ' + s.title;
   updateNowPlaying(s);
   try {
     await engineReady;
     if (token !== playToken) return;
-    if (!be) throw new Error('ยังไม่ได้เชื่อมต่อคลังเพลง');
-    if (WEB_UNPLAYABLE.includes(s.ext)) throw new Error(`ไฟล์ ${s.ext.toUpperCase()} เล่นบนเว็บไม่ได้ ต้องแปลงเป็น MP4 ก่อน (ใช้โปรแกรมบน Windows)`);
     const prog = (got, total) => { if (token === playToken) loadingMsg = total ? `กำลังโหลดจาก Drive… ${Math.round((got / total) * 100)}%` : `กำลังโหลดจาก Drive… ${fmtMB(got)}`; };
-    engine.key = 0; engine.rate = 1; updateKeyRate();
-    if (s.kind === 'midi') {
-      const [main, lyr, cur] = await Promise.all([
-        be.file(s.id, s.modified, prog),
-        s.lyrId ? be.file(s.lyrId, s.modified) : null,
-        s.curId ? be.file(s.curId, s.modified) : null,
-      ]);
-      if (token !== playToken) return;
-      const song = loadMidiSong({ ext: s.ext, main, lyr, cur, meta: { title: s.title, artist: s.artist, key: s.key, code: s.code } });
-      song.id = s.id;
+    engine.key = opts.key || 0; engine.rate = opts.rate || 1; updateKeyRate();
+    engine.setMusicVol(settings.musicVol);
+    const song = await loadSongData(s, prog);
+    if (token !== playToken) return;
+    if (song.kind === 'midi') {
       stage.setSong(song, null);
       await engine.playMidi(song);
       current = { ...s, ...song };
     } else {
-      const [bytes, lrc] = await Promise.all([be.file(s.id, s.modified, prog), s.lrcId ? be.file(s.lrcId, s.modified).catch(() => null) : null]);
-      if (token !== playToken) return;
-      if (mediaUrl) URL.revokeObjectURL(mediaUrl);
-      mediaUrl = URL.createObjectURL(new Blob([bytes], { type: MIME[s.ext] || '' }));
-      const song = { kind: s.kind, id: s.id, title: s.title, artist: s.artist, code: s.code, lyrics: lrc ? parseLrc(lrc) : [] };
       stage.setSong(song, $('media'));
-      try { await engine.playMedia(mediaUrl, s.kind); }
+      $('media').muted = false;
+      try { await engine.playMedia(song.url, s.kind); }
       catch (err) {
         if (err.message === 'superseded') throw err;
-        throw new Error(s.kind === 'video' ? 'เครื่องนี้เล่นวิดีโอไฟล์นี้ไม่ได้ ลองแปลงเป็น MP4 (H.264)' : 'เครื่องนี้เล่นไฟล์เสียงนี้ไม่ได้');
+        if (err.name === 'NotAllowedError') { engine.kind = s.kind; showAudioGate(); }
+        else throw new Error(s.kind === 'video' ? 'เครื่องนี้เล่นวิดีโอไฟล์นี้ไม่ได้ ลองแปลงเป็น MP4 (H.264)' : 'เครื่องนี้เล่นไฟล์เสียงนี้ไม่ได้');
       }
-      current = { ...s, ...song, duration: engine.duration };
+      current = { ...s, ...song };
     }
+    if (opts.startAt) engine.time = opts.startAt;
+    if (opts.paused && !engine.paused) engine.togglePause();
+    if (opts.key) engine.setKey(opts.key);
+    if (opts.rate && opts.rate !== 1) engine.setRate(opts.rate);
+    if (engine.ctx && engine.ctx.state !== 'running') showAudioGate();
     pickBackground();
     history = [s.id, ...history.filter((p) => p !== s.id)].slice(0, 200);
     LS.set('history', history);
@@ -259,20 +310,24 @@ async function playSong(s) {
     toast('เล่นไม่ได้: ' + (err.message || err), { err: true, ms: 7000 });
     current = null;
     loadingMsg = null; busy = false;
+    room && room.stateChanged();
     if (queue.length && settings.autoNext) return playNext();
   }
   if (token === playToken) { loadingMsg = null; busy = false; }
   updateNowPlaying(current);
   renderList();
+  room && room.stateChanged();
 }
 function stopAll() {
   playToken++; busy = false;
-  engine.cancel(); current = null; loadingMsg = null; stage.setSong(null);
+  engine.cancel(); stopFollow(); current = null; loadingMsg = null; stage.setSong(null);
   if (engine.recording) finishRecording();
   keepAwake(false);
   updateNowPlaying(null); renderList();
+  room && room.stateChanged();
 }
 async function onEnded() {
+  if (isCopy()) return;
   if (engine.recording) await finishRecording();
   if (settings.autoNext && queue.length) playNext();
   else stopAll();
@@ -282,9 +337,11 @@ function updateNowPlaying(s) {
   $('npSub').innerHTML = '&nbsp;';
   if (s) $('npSub').textContent = [s.artist, s.code && 'รหัส ' + s.code, s.key && 'คีย์ ' + s.key, KIND_LABEL[s.kind]].filter(Boolean).join(' • ');
 }
-function updateKeyRate() {
-  $('keyVal').textContent = (engine.key > 0 ? '+' : '') + engine.key;
-  $('rateVal').textContent = Math.round(engine.rate * 100) + '%';
+let shownKey = 0, shownRate = 1;
+function updateKeyRate(k = engine.key, r = engine.rate) {
+  shownKey = k; shownRate = r;
+  $('keyVal').textContent = (k > 0 ? '+' : '') + k;
+  $('rateVal').textContent = Math.round(r * 100) + '%';
 }
 function changeKey(d) { engine.setKey(engine.key + d); updateKeyRate(); stage.showOsd('คีย์ ' + (engine.key > 0 ? '+' : '') + engine.key); }
 function changeRate(d) { engine.setRate(engine.rate + d); updateKeyRate(); stage.showOsd('ความเร็ว ' + Math.round(engine.rate * 100) + '%'); }
@@ -292,6 +349,194 @@ function toggleMelody() {
   save('melodyOn', !settings.melodyOn); engine.setMelody(settings.melodyOn);
   $('btnMelody').classList.toggle('on', settings.melodyOn);
   stage.showOsd(settings.melodyOn ? 'เปิดเสียงนำร้อง' : 'ปิดเสียงนำร้อง');
+}
+
+/* ---------------- Master side: snapshot for copies ---------------- */
+function snapshot() {
+  return {
+    queue: queue.map(slim),
+    current: current ? slim(current) : null,
+    pos: engine.kind ? engine.time : 0,
+    playing: !!(engine.kind && !engine.paused),
+    rate: engine.rate, key: engine.key, melodyOn: settings.melodyOn,
+    duration: current ? (current.duration || engine.duration || 0) : 0,
+    loading: loadingMsg && busy ? loadingMsg : null,
+  };
+}
+
+/* ---------------- Copy side: follow the Master ---------------- */
+let follow = { uid: null, song: null, base: { pos: 0, at: 0, playing: false, rate: 1 }, duration: 0, token: 0 };
+function followTime() {
+  const b = follow.base;
+  return b.playing ? b.pos + ((performance.now() - b.at) / 1000) * b.rate : b.pos;
+}
+function stopFollow() {
+  follow.token++;
+  if (follow.uid) { const m = $('media'); if (!engine.kind) { m.pause(); m.removeAttribute('src'); m.load(); } }
+  follow.uid = null; follow.song = null;
+}
+async function followSong(s) {
+  stopFollow();
+  const tok = follow.token;
+  follow.uid = s.uid;
+  stage.setSong(null);
+  loadingMsg = 'กำลังโหลดเนื้อร้อง… ' + s.title;
+  updateNowPlaying(s);
+  try {
+    const song = await loadSongData(s, (got, total) => { if (tok === follow.token) loadingMsg = total ? `กำลังโหลดจาก Drive… ${Math.round((got / total) * 100)}%` : 'กำลังโหลดจาก Drive…'; });
+    if (tok !== follow.token) return;
+    follow.song = song;
+    if (song.kind === 'video') {
+      const m = $('media');
+      m.muted = true; m.src = song.url; m.playbackRate = follow.base.rate || 1;
+      m.currentTime = followTime();
+      if (follow.base.playing) m.play().catch(() => { });
+      stage.setSong(song, m);
+    } else stage.setSong(song, null);
+    loadingMsg = null;
+  } catch (e) {
+    if (tok !== follow.token) return;
+    loadingMsg = null;
+    stage.setSong({ kind: 'audio', title: s.title, artist: s.artist, lyrics: [] }, null);
+    toast('โหลดเพลงมาแสดงไม่ได้: ' + e.message, { err: true });
+  }
+}
+function syncFollowMedia() {
+  if (!follow.song || follow.song.kind !== 'video') return;
+  const m = $('media');
+  if (!m.src) return;
+  const t = followTime();
+  if (follow.base.playing && m.paused) m.play().catch(() => { });
+  if (!follow.base.playing && !m.paused) m.pause();
+  if (Math.abs(m.playbackRate - follow.base.rate) > 0.01) m.playbackRate = follow.base.rate;
+  if (Math.abs(m.currentTime - t) > 0.35) m.currentTime = t;
+}
+function applySnapshot(snap, { becomeMaster, fresh } = {}) {
+  if (becomeMaster) {
+    // this device now plays the audio
+    stopFollow();
+    engine.setMusicVol(settings.musicVol); $('media').muted = false;
+    if (fresh || !snap) { queue = LS.get('queue', []); renderQueue(); stopAll(); return; }
+    queue = snap.queue || []; renderQueue();
+    if (snap.current) {
+      const startAt = snap.playing ? snap.pos + 0.3 * (snap.rate || 1) : snap.pos;
+      playSong(snap.current, { startAt, paused: !snap.playing, key: snap.key, rate: snap.rate });
+    } else stopAll();
+    return;
+  }
+  if (!snap) return;
+  // follower
+  if (engine.kind) engine.cancel();
+  engine.setMusicVol(0);
+  queue = snap.queue || []; renderQueue();
+  follow.base = { pos: snap.pos || 0, at: performance.now(), playing: !!snap.playing, rate: snap.rate || 1 };
+  follow.duration = snap.duration || 0;
+  updateKeyRate(snap.key || 0, snap.rate || 1);
+  if (snap.melodyOn !== undefined) $('btnMelody').classList.toggle('on', snap.melodyOn);
+  const cur = snap.current;
+  if (!cur) { if (follow.uid) { stopFollow(); stage.setSong(null); } current = null; loadingMsg = snap.loading || null; updateNowPlaying(null); return; }
+  if (cur.uid !== follow.uid) followSong(cur);
+  current = cur;
+}
+function onTick(d) {
+  if (!follow.uid || d.uid !== follow.uid) return;
+  const prevKey = shownKey;
+  follow.base = { pos: d.pos, at: performance.now(), playing: !!d.playing, rate: d.rate || 1 };
+  if (d.key !== prevKey || d.rate !== shownRate) updateKeyRate(d.key || 0, d.rate || 1);
+}
+function demote() {
+  // stop making sound; this device becomes a follower
+  playToken++; busy = false;
+  if (engine.recording) finishRecording();
+  engine.cancel(); current = null; loadingMsg = null; stage.setSong(null);
+  follow.uid = null;
+}
+
+/* ---------------- audio permission gate (Master started remotely before anyone tapped) ---------------- */
+function showAudioGate() { $('audioGate').hidden = false; }
+async function openAudioGate() {
+  $('audioGate').hidden = true;
+  try { await engine.resume(); } catch { }
+  const m = $('media');
+  if (engine.kind && engine.kind !== 'midi' && m.paused) m.play().catch(() => { });
+}
+
+/* ---------------- room UI ---------------- */
+function renderRoom() {
+  const chip = $('roomChip');
+  if (!room) { chip.textContent = '…'; return; }
+  const n = room.members.length;
+  const off = !room.online;
+  chip.className = 'roomchip' + (room.isCopy ? ' copy' : '') + (off ? ' off' : '');
+  chip.innerHTML = room.isCopy
+    ? `<span class="ico">📱</span><span class="rc-t">Copy</span><b>${room.roomCode}</b>${n > 1 ? `<span class="cnt">${n}</span>` : ''}`
+    : `<span class="ico">👑</span><span class="rc-t">Master</span><b>${room.roomCode}</b>${n > 1 ? `<span class="cnt">${n}</span>` : ''}`;
+  chip.title = off ? 'ยังไม่ได้เชื่อมต่อระบบห้อง' : room.isCopy ? 'เครื่องนี้เป็น Copy ของห้อง ' + room.roomCode : 'รหัสเครื่องนี้ ' + room.roomCode;
+  document.body.classList.toggle('is-copy', room.isCopy);
+  const lostNow = room.isCopy && room.lost;
+  if (lostNow && follow.base.playing) follow.base = { ...follow.base, pos: followTime(), at: performance.now(), playing: false };
+  $('lostBar').hidden = !lostNow;
+  if (!$('roomModal').hidden) renderRoomModal();
+}
+function renderRoomModal() {
+  const b = $('roomBody');
+  const mem = room.members.slice().sort((x, y) => (y.role === 'master') - (x.role === 'master') || (x.since || 0) - (y.since || 0));
+  const list = mem.map((m) => `<li class="${m.role}">${m.role === 'master' ? '👑' : '📱'} <span></span>${m.id === room.id ? ' <em>(เครื่องนี้)</em>' : ''}</li>`).join('');
+  if (!room.isCopy) {
+    b.innerHTML = `
+      <p class="hint">เครื่องนี้เป็น <b>Master</b> เสียงเพลงออกที่เครื่องนี้ ให้เครื่องอื่นกด Copy แล้วป้อนรหัสนี้</p>
+      <div class="bigcode">${room.roomCode}</div>
+      <h3>เครื่องในห้อง (${mem.length})</h3><ul class="members">${list}</ul>
+      <h3>เข้าห้องของเครื่องอื่น (Copy)</h3>
+      <div class="row"><input id="joinCode" class="codein" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="รหัส 5 หลัก"><button id="btnJoin" class="primary">Copy</button></div>
+      <p class="err" id="joinErr">${joinMsg}</p>
+      <h3>ชื่อเครื่องนี้</h3>
+      <div class="row"><input id="devName" class="namein" maxlength="30"><button id="btnName">บันทึก</button></div>`;
+  } else {
+    b.innerHTML = `
+      <p class="hint">เครื่องนี้เป็น <b>Copy</b> ของห้อง <b>${room.roomCode}</b> แสดงเนื้อร้องตามเครื่อง Master (ไม่มีเสียง) และกดสั่งงานได้ทุกปุ่ม</p>
+      <div class="bigcode small">${room.roomCode}</div>
+      <h3>เครื่องในห้อง (${mem.length})</h3><ul class="members">${list}</ul>
+      <div class="row"><button id="btnReqMaster" class="primary"${room.pendingReq ? ' disabled' : ''}>${room.pendingReq ? 'รอ Master ตอบรับ…' : '👑 ขอเป็น Master'}</button><button id="btnLeave">ออกจากห้อง</button></div>
+      <h3>ชื่อเครื่องนี้</h3>
+      <div class="row"><input id="devName" class="namein" maxlength="30"><button id="btnName">บันทึก</button></div>`;
+  }
+  b.querySelectorAll('.members li span').forEach((sp, i) => (sp.textContent = mem[i].name || 'อุปกรณ์'));
+  $('devName').value = room.name;
+  $('btnName').onclick = () => { const v = $('devName').value.trim(); if (v) { room.setName(v); toast('บันทึกชื่อเครื่องแล้ว'); } };
+  if (!room.isCopy) {
+    const jc = $('joinCode');
+    jc.oninput = () => { jc.value = jc.value.replace(/\D/g, '').slice(0, 5); };
+    jc.onkeydown = (e) => { if (e.key === 'Enter') $('btnJoin').click(); e.stopPropagation(); };
+    $('btnJoin').onclick = async () => {
+      const code = jc.value;
+      $('btnJoin').disabled = true; joinMsg = 'กำลังค้นหาเครื่อง ' + code + '…'; $('joinErr').textContent = joinMsg;
+      try { const m = await room.joinCopy(code); joinMsg = ''; toast('เข้าห้อง ' + room.roomCode + ' แล้ว (Master: ' + (m.name || '') + ')'); }
+      catch (e) { joinMsg = e.message; }
+      if (!$('roomModal').hidden) renderRoomModal();
+    };
+  } else {
+    $('btnReqMaster').onclick = () => { room.requestMaster(); renderRoomModal(); };
+    $('btnLeave').onclick = async () => { await room.leave(); toast('ออกจากห้องแล้ว เครื่องนี้เป็น Master รหัส ' + room.code); renderRoomModal(); };
+  }
+}
+let reqFrom = null, joinMsg = '';
+function onRequest(fromId, fromName) {
+  reqFrom = fromId;
+  $('reqText').textContent = `${fromName || 'อุปกรณ์'} ขอเป็นเครื่อง Master`;
+  $('reqModal').hidden = false;
+}
+async function startRoom() {
+  room = new Room({
+    snapshot, applySnapshot, tick: onTick, demote,
+    onCmd: (a, args, fromName) => exec(a, args, fromName),
+    onChange: renderRoom, onRequest,
+    onDenied: () => toast('เครื่อง Master ไม่อนุญาต', { err: true }),
+  });
+  renderRoom();
+  try { await room.start(); }
+  catch (e) { toast('ระบบห้องใช้ไม่ได้ตอนนี้ – ใช้งานเครื่องเดียวได้ตามปกติ (' + e.message + ')', { err: true, ms: 7000 }); }
+  renderRoom();
 }
 
 let wakeLock = null;
@@ -370,16 +615,18 @@ function loop() {
   const id = ++loopId;
   const tick = () => {
     if (id !== loopId) return;
-    const t = engine.time;
+    const copy = isCopy();
+    const t = copy ? followTime() : engine.time;
+    if (copy) syncFollowMedia();
     stage.draw(t, { loading: loadingMsg, recording: engine.recording, idleHint: be ? (coarse ? 'แตะเพลงเพื่อเข้าคิว' : 'เลือกเพลงแล้วกด Enter เพื่อเข้าคิว') : 'ยังไม่ได้เชื่อมต่อคลังเพลง' });
     pvCtx.drawImage(stage.canvas, 0, 0, pvCtx.canvas.width, pvCtx.canvas.height);
     if (tvCtx) tvCtx.drawImage(stage.canvas, 0, 0, W, H);
     if (!seeking) {
-      const d = engine.duration || current?.duration || 0;
+      const d = copy ? (follow.song?.duration || follow.duration || 0) : (engine.duration || current?.duration || 0);
       $('seek').value = d ? Math.round((t / d) * 1000) : 0;
       $('tCur').textContent = fmt(t); $('tDur').textContent = fmt(d);
     }
-    $('btnPlay').textContent = engine.kind && !engine.paused ? '❚❚' : '▶';
+    $('btnPlay').textContent = (copy ? follow.base.playing && follow.uid : engine.kind && !engine.paused) ? '❚❚' : '▶';
     const raf = tv && !tv.closed ? tv.requestAnimationFrame.bind(tv) : requestAnimationFrame;
     raf(tick);
   };
@@ -397,23 +644,23 @@ function sizePreview() {
 /* ---------------- keyboard ---------------- */
 function onKey(e) {
   const inSearch = document.activeElement === $('q');
-  if (!$('settings').hidden || !$('connect').hidden || !$('songMenu').hidden) { if (e.key === 'Escape') closeModals(); return; }
+  if (!$('settings').hidden || !$('connect').hidden || !$('songMenu').hidden || !$('roomModal').hidden || !$('reqModal').hidden) { if (e.key === 'Escape') closeModals(); return; }
   const k = e.key;
-  const fn = { F2: () => playNext(), F4: () => changeKey(-1), F5: () => changeKey(1), F6: () => changeRate(-0.05), F7: () => changeRate(0.05), F8: () => toggleMelody(), F9: () => toggleRecord(), F10: () => toggleTV(), F11: () => toggleFull() }[k];
+  const fn = { F2: () => act('next'), F4: () => act('key', { d: -1 }), F5: () => act('key', { d: 1 }), F6: () => act('rate', { d: -0.05 }), F7: () => act('rate', { d: 0.05 }), F8: () => act('melody'), F9: () => act('rec'), F10: () => toggleTV(), F11: () => toggleFull() }[k];
   if (fn) { e.preventDefault(); fn(); return; }
-  if (k === 'Escape') { e.preventDefault(); if (inSearch && $('q').value) { $('q').value = ''; applyFilter(); } else stopAll(); return; }
+  if (k === 'Escape') { e.preventDefault(); if (inSearch && $('q').value) { $('q').value = ''; applyFilter(); } else act('stop'); return; }
   if (k === 'ArrowDown') { e.preventDefault(); setSel(sel + 1); return; }
   if (k === 'ArrowUp') { e.preventDefault(); setSel(sel - 1); return; }
   if (k === 'PageDown') { e.preventDefault(); setSel(sel + 15); return; }
   if (k === 'PageUp') { e.preventDefault(); setSel(sel - 15); return; }
-  if (k === 'Enter') { e.preventDefault(); if (coarse && inSearch) { $('q').blur(); return; } addToQueue(view[sel], e.ctrlKey); return; }
-  if (k === ' ' && !inSearch) { e.preventDefault(); engine.togglePause(); return; }
-  if (k === 'Delete' && !inSearch && qSel >= 0) { queue.splice(qSel, 1); qSel = Math.min(qSel, queue.length - 1); renderQueue(); return; }
+  if (k === 'Enter') { e.preventDefault(); if (coarse && inSearch) { $('q').blur(); return; } if (view[sel]) act('add', { song: slim(view[sel]), now: e.ctrlKey }); return; }
+  if (k === ' ' && !inSearch) { e.preventDefault(); act('pause'); return; }
+  if (k === 'Delete' && !inSearch && qSel >= 0 && queue[qSel]) { act('remove', { uid: queue[qSel].uid }); qSel = Math.min(qSel, queue.length - 2); return; }
   if (!inSearch && k.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) $('q').focus();
 }
 
 /* ---------------- settings ---------------- */
-function closeModals() { $('settings').hidden = true; $('songMenu').hidden = true; if (be) $('connect').hidden = true; }
+function closeModals() { for (const id of ['settings', 'songMenu', 'roomModal']) $(id).hidden = true; if (be) $('connect').hidden = true; }
 async function openSettings() {
   $('selTheme').value = settings.theme; $('chkAutoNext').checked = settings.autoNext; $('chkMonitor').checked = settings.monitorMic;
   $('sfInfo').textContent = LS.get('sf', '') === 'custom' ? 'ใช้ไฟล์ SoundFont ที่เลือกเองในเครื่องนี้' : 'เสียงมาตรฐาน GeneralUser GS';
@@ -469,7 +716,8 @@ async function init() {
   renderQueue();
   wire();
 
-  const url = LS.get('url', ''), pin = LS.get('pin', '');
+  startRoom();
+  const url = LS.get('url', '') || DEFAULT_URL, pin = LS.get('pin', '');
   if (url && pin) {
     connect(url, pin).then(loadLibrary).catch((e) => {
       // offline? still allow cached library
@@ -522,35 +770,44 @@ function wire() {
     setTimeout(sizePreview, 0);
   });
   document.querySelector('.nowplaying').addEventListener('click', () => { if (coarse && current) $('mtabs').querySelector('[data-p=stage]').click(); });
-  $('smQueue').onclick = () => { addToQueue(menuSong); $('songMenu').hidden = true; };
-  $('smPlay').onclick = () => { addToQueue(menuSong, true); $('songMenu').hidden = true; };
+  $('smQueue').onclick = () => { act('add', { song: slim(menuSong) }); $('songMenu').hidden = true; };
+  $('smPlay').onclick = () => { act('add', { song: slim(menuSong), now: true }); $('songMenu').hidden = true; };
   $('smFav').onclick = () => { toggleFav(menuSong); $('songMenu').hidden = true; };
-  $('btnPlay').onclick = () => { if (!engine.kind) { if (queue.length) playNext(); else if (view[sel] && !coarse) addToQueue(view[sel]); } else engine.togglePause(); };
-  $('btnStop').onclick = stopAll;
-  $('btnNext').onclick = playNext;
-  $('keyDn').onclick = () => changeKey(-1); $('keyUp').onclick = () => changeKey(1);
-  $('rateDn').onclick = () => changeRate(-0.05); $('rateUp').onclick = () => changeRate(0.05);
-  $('btnMelody').onclick = toggleMelody;
-  $('btnMic').onclick = () => toggleMic();
-  $('btnRec').onclick = toggleRecord;
+  $('btnPlay').onclick = () => { if (!isCopy() && !engine.kind && !queue.length && view[sel] && !coarse) act('add', { song: slim(view[sel]) }); else act('pause'); };
+  $('btnStop').onclick = () => act('stop');
+  $('btnNext').onclick = () => act('next');
+  $('keyDn').onclick = () => act('key', { d: -1 }); $('keyUp').onclick = () => act('key', { d: 1 });
+  $('rateDn').onclick = () => act('rate', { d: -0.05 }); $('rateUp').onclick = () => act('rate', { d: 0.05 });
+  $('btnMelody').onclick = () => act('melody');
+  $('btnMic').onclick = () => { if (isCopy()) return toast('ไมค์ใช้ได้ที่เครื่อง Master', { ms: 2500 }); toggleMic(); };
+  $('btnRec').onclick = () => act('rec');
+  $('roomChip').onclick = () => { if (!room) return; renderRoomModal(); $('roomModal').hidden = false; };
+  $('btnClaim').onclick = () => { if (room) { unlockMedia(); room.claimMaster(); toast('เครื่องนี้เป็น Master แล้ว'); } };
+  $('reqYes').onclick = () => { $('reqModal').hidden = true; if (room && reqFrom) room.respond(reqFrom, true); toast('โอนสิทธิ์ Master แล้ว เครื่องนี้เป็น Copy'); };
+  $('reqNo').onclick = () => { $('reqModal').hidden = true; if (room && reqFrom) room.respond(reqFrom, false); };
+  $('audioGate').onclick = openAudioGate;
   $('btnTV').onclick = toggleTV;
   $('btnFull').onclick = toggleFull;
   $('previewBox').addEventListener('dblclick', toggleFull);
-  $('btnClearQ').onclick = () => { queue = []; renderQueue(); };
+  $('btnClearQ').onclick = () => act('clear');
   const seek = $('seek');
-  seek.addEventListener('input', () => { seeking = true; $('tCur').textContent = fmt((seek.value / 1000) * engine.duration); });
-  seek.addEventListener('change', () => { engine.time = (seek.value / 1000) * engine.duration; seeking = false; });
+  seek.addEventListener('input', () => { seeking = true; const d = isCopy() ? (follow.song?.duration || follow.duration || 0) : engine.duration; $('tCur').textContent = fmt((seek.value / 1000) * d); });
+  seek.addEventListener('change', () => {
+    const d = isCopy() ? (follow.song?.duration || follow.duration || 0) : engine.duration;
+    act('seek', { t: (seek.value / 1000) * d }); seeking = false;
+  });
   const vol = (id, key, fn) => $(id).addEventListener('input', () => { const v = $(id).value / 100; save(key, v); fn(v); });
   vol('musicVol', 'musicVol', (v) => engine.setMusicVol(v));
   vol('micVol', 'micVol', (v) => engine.setMicVol(v));
   vol('echo', 'echo', (v) => engine.setEcho(v));
   $('btnSettings').onclick = openSettings;
-  for (const id of ['settings', 'songMenu']) $(id).addEventListener('click', (e) => { if (e.target.id === id || e.target.dataset.close != null) $(id).hidden = true; });
+  for (const id of ['settings', 'songMenu', 'roomModal']) $(id).addEventListener('click', (e) => { if (e.target.id === id || e.target.dataset.close != null) $(id).hidden = true; });
   $('btnEmptyScan').onclick = () => rescan();
   $('btnRescan').onclick = () => { $('settings').hidden = true; rescan(); };
   $('btnReconnect').onclick = () => { $('settings').hidden = true; showConnect(); };
   $('btnConnect').onclick = async () => {
-    const url = $('cUrl').value.trim(), pin = $('cPin').value.trim();
+    const url = $('cUrl').value.trim() || DEFAULT_URL, pin = $('cPin').value.trim();
+    if (!pin) { $('cErr').textContent = 'กรุณาใส่ PIN'; return; }
     if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url) && !LS.get('devAllowAnyUrl', false)) { $('cErr').textContent = 'URL ต้องขึ้นต้นด้วย https://script.google.com/'; return; }
     $('btnConnect').disabled = true; $('cErr').textContent = 'กำลังเชื่อมต่อ…';
     try { await connect(url, pin); $('connect').hidden = true; LS.set('lib', null); await loadLibrary(); }
