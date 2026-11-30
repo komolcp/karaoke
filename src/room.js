@@ -23,23 +23,21 @@ class SupabaseTransport {
     ch.on('presence', { event: 'join' }, sync);
     ch.on('presence', { event: 'leave' }, sync);
     let cur = meta;
-    return new Promise((resolve, reject) => {
-      let first = true;
-      const t = setTimeout(() => { if (first) { first = false; reject(new Error('ติดต่อระบบห้องไม่ได้ (หมดเวลา)')); } }, 12000);
-      ch.subscribe(async (status) => {
+    const handle = {
+      send: (e, d) => ch.send({ type: 'broadcast', event: 'm', payload: { e, d } }),
+      track: (m) => { cur = m; return ch.track(m).catch(() => { }); },
+      leave: () => { try { ch.untrack(); } catch { } return this.client.removeChannel(ch); },
+    };
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => { if (!done) { done = true; resolve(handle); } };
+      // never fail hard: if the server is slow we still return the handle; the channel keeps retrying
+      setTimeout(finish, 15000);
+      ch.subscribe((status) => {
         onStatus && onStatus(status);
         if (status === 'SUBSCRIBED') {
-          await ch.track(cur);
-          if (first) {
-            first = false; clearTimeout(t);
-            resolve({
-              send: (e, d) => ch.send({ type: 'broadcast', event: 'm', payload: { e, d } }),
-              track: (m) => { cur = m; return ch.track(m); },
-              leave: () => { try { ch.untrack(); } catch { } return this.client.removeChannel(ch); },
-            });
-          }
-        } else if ((status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') && first) {
-          first = false; clearTimeout(t); reject(new Error('ติดต่อระบบห้องไม่ได้'));
+          ch.track(cur).catch(() => { }); // (re)announce this device; don't wait for the reply
+          finish();
         }
       });
     });
@@ -131,13 +129,14 @@ export class Room {
     await this.close();
     this.roomCode = code; this.role = role; this.since = Date.now(); this.members = [];
     if (role === 'master') { this.term = Math.max(this.term, 1); }
+    const gen = (this.gen = (this.gen || 0) + 1);
     const h = {
-      onMsg: (e, d) => this.onMsg(e, d),
-      onPresence: (m) => this.onPresence(m),
-      onStatus: (s) => { this.status = s; this.app.onChange(); },
+      onMsg: (e, d) => { if (gen === this.gen) this.onMsg(e, d); },
+      onPresence: (m) => { if (gen === this.gen) this.onPresence(m); },
+      onStatus: (s) => { if (gen === this.gen) { this.status = s; this.app.onChange(); } },
     };
+    this.status = 'connecting';
     this.conn = await this.tr.join(code, this.id, this.meta(), h);
-    this.status = 'SUBSCRIBED';
     if (role === 'master') this.startTicks();
     this.app.onChange();
   }
