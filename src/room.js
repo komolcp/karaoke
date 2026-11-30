@@ -192,7 +192,12 @@ export class Room {
     return ms[0] || null;
   }
 
-  send(e, d) { if (this.conn) this.conn.send(e, { ...d, from: this.id, fromName: this.name }); }
+  send(e, d) {
+    if (!this.conn) return;
+    try { const L = window.__karaoke && window.__karaoke.log; if (L && e !== 'tick') { L.push([Date.now() % 100000, 'out', e]); if (L.length > 200) L.shift(); } } catch { }
+    const r = this.conn.send(e, { ...d, from: this.id, fromName: this.name });
+    if (r && r.then) r.then((x) => { if (x && x !== 'ok') { try { window.__karaoke.log.push([Date.now() % 100000, 'sendResult', e, String(x)]); } catch { } } });
+  }
 
   /* ---- master side ---- */
   stateChanged() {
@@ -242,6 +247,7 @@ export class Room {
 
   /* ---- incoming ---- */
   onMsg(e, d) {
+    try { const L = window.__karaoke && window.__karaoke.log; if (L && e !== 'tick') { L.push([Date.now() % 100000, 'in', e, d.fromName || '']); if (L.length > 200) L.shift(); } } catch { }
     if (e === 'hello' && !this.isCopy) { this.stateChanged(); return; }
     if (e === 'state' && this.isCopy) {
       if ((d.term || 0) < this.knownTerm) return;

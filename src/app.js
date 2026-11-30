@@ -533,6 +533,7 @@ async function startRoom() {
     onChange: renderRoom, onRequest,
     onDenied: () => toast('เครื่อง Master ไม่อนุญาต', { err: true }),
   });
+  window.__karaoke = { room, act, snapshot, get queue() { return queue; }, get follow() { return follow; }, get current() { return current; }, log: [] };
   renderRoom();
   try { await room.start(); }
   catch (e) { toast('ระบบห้องใช้ไม่ได้ตอนนี้ – ใช้งานเครื่องเดียวได้ตามปกติ (' + e.message + ')', { err: true, ms: 7000 }); }
