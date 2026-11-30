@@ -25,6 +25,26 @@ export class Backend {
     return j;
   }
 
+  async post(a, body = {}) {
+    let r;
+    // text/plain avoids a CORS preflight; Apps Script reads the raw body
+    try { r = await fetch(this.url, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...body, a, pin: this.pin }) }); }
+    catch { throw new Error('ติดต่อ Apps Script ไม่ได้'); }
+    let j;
+    try { j = JSON.parse(await r.text()); } catch { throw new Error('Apps Script ตอบกลับผิดรูปแบบ — อาจยังไม่ได้อัปเดตโค้ดเป็นเวอร์ชัน 1.1'); }
+    if (j.error) throw new Error(j.error);
+    return j;
+  }
+
+  async playlists() {
+    try { const j = await this.call('playlists'); LS.set('playlists', j.lists); return j.lists; }
+    catch (e) {
+      if (/ไม่รู้จักคำสั่ง/.test(e.message)) throw new Error('ต้องอัปเดตโค้ด Apps Script เป็นเวอร์ชัน 1.1 ก่อน จึงจะใช้ Playlist ได้');
+      const c = LS.get('playlists', null); if (c) return c;
+      throw e;
+    }
+  }
+
   async getToken(force) {
     if (!force && this.token && Date.now() < this.tokenExp) return this.token;
     const j = await this.call('token');
@@ -37,7 +57,7 @@ export class Backend {
     try {
       const j = await this.call('list', cached ? { since: cached.stamp } : {});
       if (j.same && cached) return cached;
-      const lib = { stamp: j.stamp, songs: j.songs.map((r) => Object.fromEntries(j.cols.map((c, i) => [c, r[i]]))) };
+      const lib = { stamp: j.stamp, soundfonts: j.soundfonts || [], songs: j.songs.map((r) => Object.fromEntries(j.cols.map((c, i) => [c, r[i]]))) };
       LS.set('lib', lib);
       return lib;
     } catch (e) {

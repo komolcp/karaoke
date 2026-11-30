@@ -100,9 +100,10 @@ function makeGas(codePath, drive, statePath) {
     console,
   };
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(codePath, 'utf8') + '\n;this.__doGet = doGet; this.__scanAll = scanAll; this.__setup = setup; this.__set = (k,v)=>{ eval(k + "=" + JSON.stringify(v)); };', ctx);
+  vm.runInContext(fs.readFileSync(codePath, 'utf8') + '\n;this.__doGet = doGet; this.__doPost = doPost; this.__scanAll = scanAll; this.__setup = setup; this.__set = (k,v)=>{ eval(k + "=" + JSON.stringify(v)); };', ctx);
   return {
     doGet(params) { const out = ctx.__doGet({ parameter: params }).getContent(); save(); return out; },
+    doPost(body) { const out = ctx.__doPost({ postData: { contents: body } }).getContent(); save(); return out; },
     scanAll() { ctx.__scanAll(); save(); },
     set: (k, v) => ctx.__set(k, v),
     state: () => state,

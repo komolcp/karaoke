@@ -8,7 +8,7 @@ const PIN = '1234';            // รหัสผ่านที่ต้อง�
 const MUSIC_FOLDER = 'Karaoke'; // ชื่อโฟลเดอร์เพลงใน My Drive หรือวาง ID ของโฟลเดอร์
 
 /* ============================================================ */
-const VERSION = '1.0';
+const VERSION = '1.1';
 const SHEET_NAME = 'Songs';
 const HEAD = ['id', 'file', 'folder', 'ext', 'kind', 'size', 'modified', 'code', 'title', 'artist', 'key', 'lyrId', 'curId', 'lrcId', 'status'];
 const C = {}; HEAD.forEach((h, i) => (C[h] = i));
@@ -17,6 +17,9 @@ const AUDIO_EXT = ['mp3', 'm4a', 'wav', 'ogg', 'flac', 'aac', 'wma'];
 const VIDEO_EXT = ['mp4', 'm4v', 'webm', 'mkv', 'mov', 'avi', 'mpg', 'mpeg', 'dat', 'vob', 'wmv', 'flv', 'ts', '3gp'];
 var EMK_FULL_MAX = 700000;
 const DRIVE = 'https://www.googleapis.com/drive/v3/files';
+const SF_EXT = ['sf2', 'sf3', 'dls'];
+const PL_SHEET = 'Playlists';
+const PL_HEAD = ['playlist', 'order', 'id', 'title', 'artist', 'code', 'by', 'updated'];
 
 /* ---------------- web endpoints ---------------- */
 function doGet(e) {
@@ -29,11 +32,93 @@ function doGet(e) {
     else if (a === 'token') out = { token: ScriptApp.getOAuthToken(), ttl: 3000 };
     else if (a === 'list') out = listSongs_(p.since);
     else if (a === 'scan') out = scanStep_(20 * 1000, p.restart === '1');
+    else if (a === 'playlists') out = getPlaylists_();
     else throw new Error('ไม่รู้จักคำสั่ง ' + a);
   } catch (err) {
     out = { error: String(err && err.message || err) };
   }
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/** playlist edits (POST, body = JSON text) */
+function doPost(e) {
+  let out;
+  try {
+    const b = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    if (String(b.pin || '') !== String(PIN)) throw new Error('รหัสผ่านไม่ถูกต้อง');
+    const lock = LockService.getScriptLock();
+    if (!lock.tryLock(15000)) throw new Error('ระบบไม่ว่าง ลองใหม่อีกครั้ง');
+    try {
+      if (b.a === 'plSet') out = setPlaylist_(String(b.name || '').trim(), b.items || [], String(b.by || ''));
+      else if (b.a === 'plDelete') out = deletePlaylist_(String(b.name || ''));
+      else if (b.a === 'plRename') out = renamePlaylist_(String(b.from || ''), String(b.to || '').trim());
+      else throw new Error('ไม่รู้จักคำสั่ง ' + b.a);
+    } finally { lock.releaseLock(); }
+  } catch (err) {
+    out = { error: String(err && err.message || err) };
+  }
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ---------------- playlists (sheet "Playlists": one row per song) ---------------- */
+function plSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(PL_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(PL_SHEET);
+    sh.getRange(1, 1, 1, PL_HEAD.length).setValues([PL_HEAD]).setFontWeight('bold').setBackground('#1f2a48').setFontColor('#ffffff');
+    sh.setFrozenRows(1);
+    sh.getRange('C:C').setNumberFormat('@'); sh.getRange('F:F').setNumberFormat('@');
+  }
+  return sh;
+}
+function plRows_() {
+  const sh = plSheet_();
+  const n = sh.getLastRow() - 1;
+  return { sh, rows: n > 0 ? sh.getRange(2, 1, n, PL_HEAD.length).getValues() : [] };
+}
+function plWrite_(sh, rows, oldCount) {
+  if (rows.length) sh.getRange(2, 1, rows.length, PL_HEAD.length).setValues(rows);
+  if (oldCount > rows.length) sh.getRange(2 + rows.length, 1, oldCount - rows.length, PL_HEAD.length).clearContent();
+  PropertiesService.getScriptProperties().setProperty('plStamp', String(Date.now()));
+}
+function getPlaylists_() {
+  const { rows } = plRows_();
+  const map = {}, order = [];
+  for (const r of rows) {
+    const name = String(r[0] || '').trim();
+    if (!name) continue;
+    if (!map[name]) { map[name] = { name, items: [], by: '', updated: '' }; order.push(name); }
+    const pl = map[name];
+    if (r[2]) pl.items.push({ id: String(r[2]), title: String(r[3]), artist: String(r[4]), code: String(r[5]), o: Number(r[1]) || 0 });
+    if (String(r[7]) > pl.updated) { pl.updated = String(r[7]); pl.by = String(r[6]); }
+  }
+  const lists = order.map((n) => { const pl = map[n]; pl.items.sort((a, b) => a.o - b.o); pl.items.forEach((x) => delete x.o); return pl; });
+  return { lists, stamp: PropertiesService.getScriptProperties().getProperty('plStamp') || '0' };
+}
+function setPlaylist_(name, items, by) {
+  if (!name) throw new Error('กรุณาตั้งชื่อ Playlist');
+  if (name.length > 60) throw new Error('ชื่อ Playlist ยาวเกินไป');
+  const { sh, rows } = plRows_();
+  const keep = rows.filter((r) => String(r[0]).trim() !== name && String(r[0]).trim());
+  const now = new Date().toISOString();
+  const add = items.length ? items.slice(0, 1000).map((x, i) => [name, i + 1, String(x.id || ''), String(x.title || ''), String(x.artist || ''), String(x.code || ''), by, now])
+    : [[name, 0, '', '', '', '', by, now]]; // empty playlist keeps one header row
+  plWrite_(sh, keep.concat(add), rows.length);
+  return { ok: true, name, count: items.length };
+}
+function deletePlaylist_(name) {
+  const { sh, rows } = plRows_();
+  plWrite_(sh, rows.filter((r) => String(r[0]).trim() !== name && String(r[0]).trim()), rows.length);
+  return { ok: true };
+}
+function renamePlaylist_(from, to) {
+  if (!to) throw new Error('กรุณาตั้งชื่อใหม่');
+  const { sh, rows } = plRows_();
+  if (rows.some((r) => String(r[0]).trim() === to)) throw new Error('มี Playlist ชื่อนี้แล้ว');
+  rows.forEach((r) => { if (String(r[0]).trim() === from) r[0] = to; });
+  plWrite_(sh, rows.filter((r) => String(r[0]).trim()), rows.length);
+  return { ok: true };
 }
 
 function getStamp_() { return PropertiesService.getScriptProperties().getProperty('stamp') || '0'; }
@@ -45,14 +130,15 @@ function listSongs_(since) {
   const sh = sheet_();
   const n = sh.getLastRow() - 1;
   const rows = n > 0 ? sh.getRange(2, 1, n, HEAD.length).getValues() : [];
-  const songs = [];
+  const songs = [], soundfonts = [];
   for (const r of rows) {
     const st = r[C.status];
+    if (r[C.kind] === 'sf') { soundfonts.push({ id: r[C.id], name: String(r[C.file]), size: Number(r[C.size]) || 0, modified: String(r[C.modified]) }); continue; }
     if (!r[C.id] || st === 'unsupported' || st === 'aux') continue;
     songs.push([r[C.id], r[C.ext], r[C.kind], String(r[C.code]), String(r[C.title]), String(r[C.artist]), String(r[C.key]),
       Number(r[C.size]) || 0, String(r[C.modified]), r[C.lyrId] || '', r[C.curId] || '', r[C.lrcId] || '', String(r[C.folder])]);
   }
-  return { stamp, cols: ['id', 'ext', 'kind', 'code', 'title', 'artist', 'key', 'size', 'modified', 'lyrId', 'curId', 'lrcId', 'folder'], songs };
+  return { stamp, soundfonts, cols: ['id', 'ext', 'kind', 'code', 'title', 'artist', 'key', 'size', 'modified', 'lyrId', 'curId', 'lrcId', 'folder'], songs };
 }
 
 /* ---------------- menu / editor helpers ---------------- */
@@ -170,6 +256,7 @@ function kindOf_(ext) {
   if (AUDIO_EXT.indexOf(ext) >= 0) return 'audio';
   if (VIDEO_EXT.indexOf(ext) >= 0) return 'video';
   if (ext === 'lyr' || ext === 'cur' || ext === 'lrc') return 'aux';
+  if (SF_EXT.indexOf(ext) >= 0) return 'sf';
   return null;
 }
 function splitName_(name) {
@@ -210,7 +297,7 @@ function scanStep_(budgetMs, restart) {
     const left = pend.length - done;
     if (left === 0) props.setProperty('scanPhase', 'done');
     if (listed || done) bumpStamp_();
-    const songs = rows.filter((r) => r[C.status] !== 'aux' && r[C.status] !== 'unsupported').length;
+    const songs = rows.filter((r) => r[C.status] !== 'aux' && r[C.status] !== 'unsupported' && r[C.kind] !== 'sf').length;
     return { done: left === 0, pending: left, processed: done, total: songs, listed };
   } finally {
     lock.releaseLock();
@@ -268,7 +355,9 @@ function reconcile_(rows) {
     r[C.size] = f.size; r[C.modified] = f.modified; r[C.lyrId] = lyr; r[C.curId] = cur; r[C.lrcId] = lrc;
     r[C.code] = kind === 'midi' ? base : '';
     r[C.title] = base;
-    if (kind !== 'midi') {
+    if (kind === 'sf') {
+      r[C.title] = base; r[C.status] = 'ok';
+    } else if (kind !== 'midi') {
       const m = base.match(/^(.*?)\s+-\s+(.*)$/);
       if (m) { r[C.artist] = m[1].trim(); r[C.title] = m[2].trim(); }
       r[C.status] = 'ok';

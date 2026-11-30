@@ -26,6 +26,7 @@
     <button data-f="audio">MP3</button>
     <button data-f="video">วิดีโอ</button>
     <button data-f="fav">★ โปรด</button>
+    <button data-f="pl">📂 Playlist</button>
     <button data-f="hist">ล่าสุด</button>
   </nav>
   <div class="topbtns">
@@ -36,6 +37,14 @@
 
 <main class="layout" id="layout">
   <section class="library pane" data-pane="lib">
+    <div class="plbar" id="plBar" hidden>
+      <select id="plSel" aria-label="เลือก Playlist"></select>
+      <button id="plQueue" class="primary" title="ใส่ทุกเพลงใน Playlist นี้เข้าคิว">▶ ใส่ทั้งหมดเข้าคิว</button>
+      <button id="plShuffle" title="สุ่มลำดับแล้วใส่เข้าคิว">🔀 สุ่ม</button>
+      <button id="plNew" title="สร้าง Playlist ใหม่">＋ สร้าง</button>
+      <button id="plRename" title="เปลี่ยนชื่อ">✎</button>
+      <button id="plDelete" title="ลบ Playlist">🗑</button>
+    </div>
     <div class="thead"><span class="c-code">รหัส</span><span class="c-title">ชื่อเพลง</span><span class="c-artist">ศิลปิน</span><span class="c-key">คีย์</span><span class="c-type">ชนิด</span><span class="c-fav"></span></div>
     <div class="vlist" id="vlist" tabindex="0"><div class="vspacer" id="vspacer"></div></div>
     <div class="libfoot"><span id="libCount">–</span><span id="scanStatus"></span></div>
@@ -93,6 +102,7 @@
     <button id="btnMic" class="toggle" title="เปิด/ปิดไมโครโฟน">🎤 ไมค์</button>
     <div class="vol"><label>ไมค์</label><input id="micVol" type="range" min="0" max="150"></div>
     <div class="vol"><label>เอคโค่</label><input id="echo" type="range" min="0" max="100"></div>
+    <button id="btnEq" title="ปรับแต่งเสียง EQ / ไมค์ / Reverb">🎚 EQ</button>
     <button id="btnRec" class="rec" title="อัดเสียง (F9)">● อัดเสียง</button>
   </div>
 </footer>
@@ -132,9 +142,11 @@
         <p class="hint">เพลงที่เคยเปิดจะเก็บไว้ในเครื่อง ครั้งต่อไปเปิดได้ทันทีแม้เน็ตช้า</p>
       </section>
       <section>
-        <h3>เสียงดนตรี MIDI</h3>
+        <h3>เสียงดนตรี MIDI (SoundFont)</h3>
+        <div class="row"><select id="selSf" class="wide-sel"></select></div>
         <div class="row"><span id="sfInfo" class="path"></span></div>
-        <div class="row"><label class="filebtn">เลือกไฟล์ .sf2 / .sf3 จากเครื่องนี้<input id="sfFile" type="file" accept=".sf2,.sf3,.dls" hidden></label><button id="btnSfDefault">ใช้เสียงมาตรฐาน</button></div>
+        <div class="row"><label class="filebtn">เลือกไฟล์จากเครื่องนี้เท่านั้น…<input id="sfFile" type="file" accept=".sf2,.sf3,.dls" hidden></label></div>
+        <p class="hint">วางไฟล์ .sf2 / .sf3 ไว้ในโฟลเดอร์ <b>Karaoke/SoundFonts</b> บน Google Drive แล้วกด "อัปเดตรายชื่อเพลง" ทุกเครื่องจะเลือกใช้ได้ เครื่อง Master เป็นเครื่องที่โหลดชุดเสียง</p>
       </section>
       <section>
         <h3>การแสดงผล</h3>
@@ -167,7 +179,10 @@
     <div class="sheet-body">
       <p class="hint" id="smSub"></p>
       <button class="primary wide" id="smQueue">+ เพิ่มเข้าคิว</button>
+      <button class="wide" id="smNext">⚡ แทรกคิวด่วน (ร้องเป็นเพลงถัดไป)</button>
       <button class="wide" id="smPlay">▶ เล่นทันที</button>
+      <button class="wide" id="smPl">📂 เพิ่มลง Playlist</button>
+      <button class="wide" id="smPlRemove" hidden>✕ ลบออกจาก Playlist นี้</button>
       <button class="wide" id="smFav">★ เพลงโปรด</button>
     </div>
   </div>
@@ -197,6 +212,64 @@
 </div>
 
 <button class="audiogate" id="audioGate" hidden>🔊 แตะเพื่อเปิดเสียง</button>
+
+<div class="modal" id="qMenu" hidden>
+  <div class="sheet narrow actions">
+    <div class="sheet-head"><h2 id="qmTitle"></h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-body">
+      <p class="hint" id="qmSub"></p>
+      <button class="primary wide" id="qmNext">⚡ แทรกคิวด่วน (ร้องเป็นเพลงถัดไป)</button>
+      <button class="wide" id="qmPlay">▶ ร้องทันที</button>
+      <button class="wide" id="qmRemove">✕ ลบออกจากคิว</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="askModal" hidden>
+  <div class="sheet narrow">
+    <div class="sheet-head"><h2 id="askTitle"></h2></div>
+    <div class="sheet-body">
+      <p id="askText" class="big"></p>
+      <input id="askInput" class="namein" maxlength="60" hidden>
+      <div class="row" style="margin-top:12px"><button id="askOk" class="primary">ตกลง</button><button id="askCancel">ยกเลิก</button></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="plPick" hidden>
+  <div class="sheet narrow actions">
+    <div class="sheet-head"><h2>เพิ่มลง Playlist</h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-body">
+      <p class="hint" id="ppSong"></p>
+      <div id="ppList"></div>
+      <div class="row"><input id="ppNew" class="namein" maxlength="60" placeholder="ชื่อ Playlist ใหม่ เช่น สงกรานต์"><button id="ppCreate" class="primary">สร้างและเพิ่ม</button></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="eqModal" hidden>
+  <div class="sheet">
+    <div class="sheet-head"><h2>🎚 ปรับแต่งเสียง</h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-body">
+      <p class="hint" id="eqWhere"></p>
+      <section>
+        <h3>EQ ดนตรี</h3>
+        <div class="row"><select id="eqPreset" class="wide-sel"></select><button id="eqSave">บันทึกค่านี้…</button><button id="eqDelPreset" hidden>ลบค่าที่บันทึก</button><button id="eqReset">รีเซ็ต</button></div>
+        <div class="eqbands" id="eqBands"></div>
+      </section>
+      <section>
+        <h3>ไมโครโฟน</h3>
+        <div class="miceq">
+          <label>ทุ้ม <input type="range" id="micLow" min="-12" max="12" step="1"><output id="micLowV"></output></label>
+          <label>กลาง <input type="range" id="micMid" min="-12" max="12" step="1"><output id="micMidV"></output></label>
+          <label>แหลม <input type="range" id="micHigh" min="-12" max="12" step="1"><output id="micHighV"></output></label>
+          <label>ก้องห้อง (Reverb) <input type="range" id="reverb" min="0" max="100" step="1"><output id="reverbV"></output></label>
+          <label>เอคโค่ <input type="range" id="echo2" min="0" max="100" step="1"><output id="echo2V"></output></label>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
 
 <div id="toasts"></div>
 <script src="app.js"></script>

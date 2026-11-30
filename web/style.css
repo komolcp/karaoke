@@ -279,3 +279,26 @@ body.is-copy #btnMic, body.is-copy .ctl .vol:nth-of-type(2), body.is-copy .ctl .
 
 .pv-tools { top: 8px; bottom: auto; }
 .codein::placeholder { letter-spacing: 0; font-size: 16px; }
+
+/* ===== playlists / EQ / menus ===== */
+.plbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.plbar[hidden] { display: none; }
+.plbar select { flex: 1 1 200px; min-width: 0; font-size: 15px; }
+.wide-sel { flex: 1; min-width: 0; }
+#ppList button { display: flex; justify-content: space-between; width: 100%; margin-bottom: 6px; padding: 12px; font-size: 16px; text-align: left; }
+#ppList small { color: var(--muted); }
+.eqbands { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; margin-top: 10px; }
+.eqband { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.eqband input { writing-mode: vertical-lr; direction: rtl; width: 28px; height: 170px; }
+.eqband output { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--accent); min-height: 1.2em; }
+.eqband span { font-size: 11px; color: var(--muted); }
+.miceq { display: grid; gap: 10px; }
+.miceq label { display: grid; grid-template-columns: 130px 1fr 46px; align-items: center; gap: 10px; }
+.miceq output { text-align: right; font-variant-numeric: tabular-nums; color: var(--accent); }
+#btnEq.on { color: #06142e; background: var(--accent); border-color: var(--accent); }
+@media (max-width: 900px) {
+  .eqband input { height: 130px; width: 22px; }
+  .miceq label { grid-template-columns: 96px 1fr 40px; }
+  .plbar button { padding: 8px 10px; }
+}
+button.danger { background: #c9344d; color: #fff; border: 0; }

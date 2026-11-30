@@ -269,6 +269,7 @@ export class Room {
       if (d.to === this.id) this.becomeMaster(d.term, d.snap);
       return;
     }
+    if (!['hello', 'state', 'tick', 'cmd', 'req', 'deny', 'grant', 'claim'].includes(e)) { this.app.onOther && this.app.onOther(e, d); return; }
     if (e === 'claim') {
       if (d.term > this.knownTerm || (d.term === this.knownTerm && !this.isCopy && d.from < this.id)) {
         this.knownTerm = d.term;

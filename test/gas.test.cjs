@@ -48,6 +48,23 @@ for (const full of [700000, 1000]) {
   const mp3 = songs.find((s) => s.ext === 'mp3');
   assert.ok(mp3.lrcId); assert.strictEqual(mp3.artist, 'ทดสอบ');
   assert.strictEqual(songs.length, 5);
+  assert.strictEqual(list.soundfonts.length, 1, 'soundfont listed'); assert.ok(/\.sf2$/.test(list.soundfonts[0].name));
+  // playlists
+  const post = (b) => JSON.parse(gas.doPost(JSON.stringify({ pin: '1234', ...b })));
+  assert.match(gas.doPost(JSON.stringify({ pin: 'x', a: 'plSet', name: 'a' })), /รหัสผ่าน/);
+  assert.ok(post({ a: 'plSet', name: 'สงกรานต์', items: [{ id: emk.id, title: emk.title, artist: emk.artist, code: emk.code }, { id: mp3.id, title: mp3.title }], by: 'คอม' }).ok);
+  assert.ok(post({ a: 'plSet', name: 'ปีใหม่', items: [], by: 'iPad' }).ok);
+  let pls = JSON.parse(gas.doGet({ pin: '1234', a: 'playlists' }));
+  assert.deepStrictEqual(pls.lists.map((l) => [l.name, l.items.length]), [['สงกรานต์', 2], ['ปีใหม่', 0]]);
+  assert.strictEqual(pls.lists[0].items[0].code, 'PM30222');
+  assert.ok(post({ a: 'plSet', name: 'สงกรานต์', items: [{ id: mp3.id, title: mp3.title }], by: 'มือถือ' }).ok);
+  assert.ok(post({ a: 'plRename', from: 'ปีใหม่', to: 'ปีใหม่ 2570' }).ok);
+  assert.match(gas.doPost(JSON.stringify({ pin: '1234', a: 'plRename', from: 'สงกรานต์', to: 'ปีใหม่ 2570' })), /มี Playlist ชื่อนี้แล้ว/);
+  pls = JSON.parse(gas.doGet({ pin: '1234', a: 'playlists' }));
+  assert.deepStrictEqual(pls.lists.map((l) => [l.name, l.items.length, l.by]), [['ปีใหม่ 2570', 0, 'iPad'], ['สงกรานต์', 1, 'มือถือ']]);
+  assert.ok(post({ a: 'plDelete', name: 'ปีใหม่ 2570' }).ok);
+  pls = JSON.parse(gas.doGet({ pin: '1234', a: 'playlists' }));
+  assert.deepStrictEqual(pls.lists.map((l) => l.name), ['สงกรานต์']);
   // cached list
   assert.ok(JSON.parse(gas.doGet({ pin: '1234', a: 'list', since: list.stamp })).same);
   // user edit preserved on rescan

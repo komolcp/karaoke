@@ -17,6 +17,12 @@ const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
+  if (u.pathname === '/exec' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => { const out = gas.doPost(body); res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }); res.end(out); });
+    return;
+  }
   if (u.pathname === '/exec') {
     const out = gas.doGet(Object.fromEntries(u.searchParams));
     res.writeHead(200, { ...cors, 'Content-Type': 'application/json' });
