@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f1a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="คาราโอเกะ">
+<title>คาราโอเกะ</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">♪</span><span class="brand-t">คาราโอเกะ</span></div>
+  <div class="search">
+    <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M10 2a8 8 0 0 1 6.32 12.9l5.4 5.39-1.42 1.42-5.39-5.4A8 8 0 1 1 10 2Zm0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z"/></svg>
+    <input id="q" type="search" placeholder="ค้นหาชื่อเพลง ศิลปิน หรือรหัส" autocomplete="off" spellcheck="false" enterkeyhint="search">
+  </div>
+  <nav class="tabs" id="tabs">
+    <button data-f="all" class="on">ทั้งหมด</button>
+    <button data-f="midi">MIDI</button>
+    <button data-f="audio">MP3</button>
+    <button data-f="video">วิดีโอ</button>
+    <button data-f="fav">★ โปรด</button>
+    <button data-f="hist">ล่าสุด</button>
+  </nav>
+  <div class="topbtns">
+    <button id="btnSettings" class="ghost" title="ตั้งค่า">⚙<span class="lbl"> ตั้งค่า</span></button>
+  </div>
+</header>
+
+<main class="layout" id="layout">
+  <section class="library pane" data-pane="lib">
+    <div class="thead"><span class="c-code">รหัส</span><span class="c-title">ชื่อเพลง</span><span class="c-artist">ศิลปิน</span><span class="c-key">คีย์</span><span class="c-type">ชนิด</span><span class="c-fav"></span></div>
+    <div class="vlist" id="vlist" tabindex="0"><div class="vspacer" id="vspacer"></div></div>
+    <div class="libfoot"><span id="libCount">–</span><span id="scanStatus"></span></div>
+    <div class="empty" id="emptyLib" hidden>
+      <div class="empty-icon">🎤</div>
+      <h2 id="emptyTitle">ยังไม่มีเพลงในคลัง</h2>
+      <p id="emptyText">กด "อัปเดตรายชื่อเพลง" เพื่อสแกนโฟลเดอร์เพลงใน Google Drive</p>
+      <button id="btnEmptyScan" class="primary">อัปเดตรายชื่อเพลง</button>
+    </div>
+  </section>
+
+  <aside class="side">
+    <div class="preview" id="previewBox">
+      <canvas id="preview" width="960" height="540"></canvas>
+      <div class="pv-tools">
+        <button id="btnTV" title="เปิดจอเนื้อร้องในหน้าต่างใหม่ ลากไปจอทีวี (F10)">📺<span class="lbl"> จอที่สอง</span></button>
+        <button id="btnFull" title="เต็มจอ (F11)">⛶</button>
+      </div>
+    </div>
+    <div class="nowplaying">
+      <div class="np-title" id="npTitle">ยังไม่ได้เล่นเพลง</div>
+      <div class="np-sub" id="npSub">&nbsp;</div>
+    </div>
+    <div class="queue pane" data-pane="queue">
+      <div class="qhead"><span>คิวเพลง <b id="qCount">0</b></span><button id="btnClearQ" class="link">ล้างคิว</button></div>
+      <ol id="queue"></ol>
+      <div class="qempty" id="qEmpty">แตะเพลงเพื่อเพิ่มเข้าคิว</div>
+    </div>
+  </aside>
+</main>
+
+<nav class="mtabs" id="mtabs">
+  <button data-p="lib" class="on">🎵<span>เพลง</span></button>
+  <button data-p="queue">📋<span>คิว <b id="mqCount">0</b></span></button>
+  <button data-p="stage">📺<span>จอ</span></button>
+  <button data-p="ctl">🎚<span>ปรับเสียง</span></button>
+</nav>
+
+<footer class="bar" id="bar">
+  <div class="transport">
+    <button id="btnPlay" class="big" title="เล่น / หยุดชั่วคราว (Space)">▶</button>
+    <button id="btnStop" title="หยุด (Esc)">■</button>
+    <button id="btnNext" title="เพลงถัดไป (F2)">⏭</button>
+  </div>
+  <div class="seek">
+    <span id="tCur">0:00</span>
+    <input id="seek" type="range" min="0" max="1000" value="0">
+    <span id="tDur">0:00</span>
+  </div>
+  <div class="ctl" id="ctl">
+    <div class="stepper" title="คีย์ (F4 ลด / F5 เพิ่ม)"><label>คีย์</label><button id="keyDn">−</button><output id="keyVal">0</output><button id="keyUp">+</button></div>
+    <div class="stepper" title="ความเร็ว (F6 ช้าลง / F7 เร็วขึ้น)"><label>ความเร็ว</label><button id="rateDn">−</button><output id="rateVal">100%</output><button id="rateUp">+</button></div>
+    <button id="btnMelody" class="toggle on" title="เสียงนำร้องของไฟล์ MIDI (F8)">🎵 นำร้อง</button>
+    <div class="vol"><label>ดนตรี</label><input id="musicVol" type="range" min="0" max="100"></div>
+    <button id="btnMic" class="toggle" title="เปิด/ปิดไมโครโฟน">🎤 ไมค์</button>
+    <div class="vol"><label>ไมค์</label><input id="micVol" type="range" min="0" max="150"></div>
+    <div class="vol"><label>เอคโค่</label><input id="echo" type="range" min="0" max="100"></div>
+    <button id="btnRec" class="rec" title="อัดเสียง (F9)">● อัดเสียง</button>
+  </div>
+</footer>
+
+<video id="media" playsinline webkit-playsinline hidden></video>
+
+<!-- first-run connect screen -->
+<div class="modal" id="connect" hidden>
+  <div class="sheet narrow">
+    <div class="sheet-head"><h2>เชื่อมต่อคลังเพลง Google Drive</h2></div>
+    <div class="sheet-body">
+      <p class="hint">ใส่ URL ของ Apps Script (Web app) และรหัสผ่าน PIN ที่ตั้งไว้ในโค้ด ทุกเครื่องใช้ค่าชุดเดียวกัน</p>
+      <label class="field"><span>URL ของ Web app</span><input id="cUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>
+      <label class="field"><span>รหัสผ่าน (PIN)</span><input id="cPin" type="password" inputmode="text" autocomplete="off"></label>
+      <div class="row"><button id="btnConnect" class="primary wide">เชื่อมต่อ</button></div>
+      <p class="err" id="cErr"></p>
+      <p class="hint">ยังไม่มี URL? ดูวิธีติดตั้งได้ที่ <a href="https://github.com/komolcp/karaoke#readme" target="_blank" rel="noopener">คู่มือการติดตั้ง</a></p>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="settings" hidden>
+  <div class="sheet">
+    <div class="sheet-head"><h2>ตั้งค่า</h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-body">
+      <section>
+        <h3>คลังเพลง Google Drive</h3>
+        <div class="row"><span id="connInfo" class="path"></span></div>
+        <div class="row"><button id="btnRescan" class="primary">อัปเดตรายชื่อเพลง</button><button id="btnReconnect">เปลี่ยนการเชื่อมต่อ</button></div>
+        <p class="hint">เพิ่มเพลงลงโฟลเดอร์ใน Drive แล้วกด "อัปเดตรายชื่อเพลง" ทุกเครื่องจะเห็นเพลงใหม่ แก้ชื่อเพลงหรือศิลปินได้ในชีต Karaoke Songs</p>
+      </section>
+      <section>
+        <h3>พื้นที่เก็บเพลงในเครื่องนี้</h3>
+        <div class="row"><span id="cacheInfo" class="path"></span><button id="btnClearCache">ล้างเพลงที่เก็บไว้</button></div>
+        <p class="hint">เพลงที่เคยเปิดจะเก็บไว้ในเครื่อง ครั้งต่อไปเปิดได้ทันทีแม้เน็ตช้า</p>
+      </section>
+      <section>
+        <h3>เสียงดนตรี MIDI</h3>
+        <div class="row"><span id="sfInfo" class="path"></span></div>
+        <div class="row"><label class="filebtn">เลือกไฟล์ .sf2 / .sf3 จากเครื่องนี้<input id="sfFile" type="file" accept=".sf2,.sf3,.dls" hidden></label><button id="btnSfDefault">ใช้เสียงมาตรฐาน</button></div>
+      </section>
+      <section>
+        <h3>การแสดงผล</h3>
+        <div class="row"><label>สีเนื้อร้อง</label><select id="selTheme"><option value="blue">ฟ้า</option><option value="pink">ชมพู</option><option value="gold">ทอง</option><option value="green">เขียว</option></select></div>
+        <div class="row"><label><input type="checkbox" id="chkAutoNext"> เล่นเพลงถัดไปในคิวอัตโนมัติ</label></div>
+      </section>
+      <section>
+        <h3>ไมโครโฟนและการอัดเสียง</h3>
+        <div class="row"><label>ไมค์</label><select id="selMic"></select></div>
+        <div class="row"><label><input type="checkbox" id="chkMonitor"> ส่งเสียงไมค์ออกลำโพง (ใช้หูฟังเพื่อไม่ให้เสียงหอน)</label></div>
+        <p class="hint">ไฟล์อัดเสียงจะดาวน์โหลดลงเครื่องที่กดอัด</p>
+      </section>
+      <section class="keys-sec">
+        <h3>ปุ่มลัด (คีย์บอร์ด)</h3>
+        <div class="keys">
+          <span><kbd>Enter</kbd> เข้าคิว</span><span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> เล่นทันที</span><span><kbd>Space</kbd> หยุดชั่วคราว</span>
+          <span><kbd>F2</kbd> เพลงถัดไป</span><span><kbd>Esc</kbd> หยุด</span><span><kbd>F4</kbd>/<kbd>F5</kbd> คีย์</span>
+          <span><kbd>F6</kbd>/<kbd>F7</kbd> ความเร็ว</span><span><kbd>F8</kbd> นำร้อง</span><span><kbd>F9</kbd> อัดเสียง</span>
+          <span><kbd>F10</kbd> จอที่สอง</span><span><kbd>F11</kbd> เต็มจอ</span><span><kbd>Del</kbd> ลบจากคิว</span>
+        </div>
+      </section>
+      <p class="ver">เวอร์ชัน <span id="appVer"></span></p>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="songMenu" hidden>
+  <div class="sheet narrow actions">
+    <div class="sheet-head"><h2 id="smTitle"></h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-body">
+      <p class="hint" id="smSub"></p>
+      <button class="primary wide" id="smQueue">+ เพิ่มเข้าคิว</button>
+      <button class="wide" id="smPlay">▶ เล่นทันที</button>
+      <button class="wide" id="smFav">★ เพลงโปรด</button>
+    </div>
+  </div>
+</div>
+
+<div id="toasts"></div>
+<script src="app.js"></script>
+</body>
+</html>

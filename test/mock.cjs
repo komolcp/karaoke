@@ -1,0 +1,112 @@
+// Mock Google Drive API + Apps Script runtime, for testing gas/Code.gs and the web app locally.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const crypto = require('crypto');
+
+function makeDrive(root) {
+  // root = directory that contains the "Karaoke" folder (acts as My Drive)
+  const byId = new Map();
+  const idOf = (rel) => (rel === '' ? 'root' : crypto.createHash('sha1').update(rel).digest('base64url').slice(0, 28));
+  function walk(rel) {
+    const abs = path.join(root, rel);
+    for (const name of fs.readdirSync(abs)) {
+      const r = rel ? rel + '/' + name : name;
+      const st = fs.statSync(path.join(root, r));
+      const id = idOf(r);
+      byId.set(id, { id, name, rel: r, parent: idOf(rel), folder: st.isDirectory(), size: st.size, modifiedTime: st.mtime.toISOString() });
+      if (st.isDirectory()) walk(r);
+    }
+  }
+  walk('');
+  const mime = (f) => (f.folder ? 'application/vnd.google-apps.folder' : 'application/octet-stream');
+  function handle(method, url, headers) {
+    const u = new URL(url, 'http://x');
+    const auth = headers.Authorization || headers.authorization || '';
+    if (!/^Bearer tok-/.test(auth)) return { status: 401, body: Buffer.from('{"error":"unauth"}') };
+    const m = u.pathname.match(/\/drive\/v3\/files\/?([^/]*)$/);
+    if (!m) return { status: 404, body: Buffer.from('nf') };
+    if (!m[1]) {
+      const q = u.searchParams.get('q') || '';
+      let list = [...byId.values()];
+      let mm;
+      if ((mm = q.match(/'([^']+)' in parents/))) list = list.filter((f) => f.parent === mm[1]);
+      if ((mm = q.match(/name = '([^']+)'/))) list = list.filter((f) => f.name === mm[1]);
+      if (q.includes("mimeType = 'application/vnd.google-apps.folder'")) list = list.filter((f) => f.folder);
+      const files = list.map((f) => ({ id: f.id, name: f.name, mimeType: mime(f), size: f.folder ? undefined : String(f.size), modifiedTime: f.modifiedTime, parents: [f.parent] }));
+      return { status: 200, body: Buffer.from(JSON.stringify({ files })), type: 'application/json' };
+    }
+    const f = byId.get(m[1]);
+    if (!f) return { status: 404, body: Buffer.from('nf') };
+    if (u.searchParams.get('alt') !== 'media') return { status: 200, body: Buffer.from(JSON.stringify({ id: f.id, name: f.name, size: String(f.size) })), type: 'application/json' };
+    const data = fs.readFileSync(path.join(root, f.rel));
+    const range = headers.Range || headers.range;
+    if (range) {
+      const r = range.match(/bytes=(\d+)-(\d*)/);
+      const a = +r[1], b = Math.min(r[2] ? +r[2] : data.length - 1, data.length - 1);
+      return { status: 206, body: data.subarray(a, b + 1), headers: { 'Content-Range': `bytes ${a}-${b}/${data.length}` } };
+    }
+    return { status: 200, body: data };
+  }
+  return { handle, byId, idOf };
+}
+
+function makeGas(codePath, drive, statePath) {
+  let state = { sheets: {}, props: {} };
+  if (statePath && fs.existsSync(statePath)) state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  const save = () => statePath && fs.writeFileSync(statePath, JSON.stringify(state));
+  const chain = new Proxy({}, { get: () => () => chain });
+  function sheetObj(name) {
+    const data = state.sheets[name];
+    const sh = {
+      getLastRow: () => data.length,
+      getRange(r, c, nr, nc) {
+        if (typeof r === 'string') return chain;
+        nr = nr || 1; nc = nc || 1;
+        return {
+          getValues: () => { const o = []; for (let i = 0; i < nr; i++) { const row = data[r - 1 + i] || []; const x = []; for (let j = 0; j < nc; j++) x.push(row[c - 1 + j] ?? ''); o.push(x); } return o; },
+          setValues(v) { for (let i = 0; i < nr; i++) { data[r - 1 + i] = data[r - 1 + i] || []; for (let j = 0; j < nc; j++) data[r - 1 + i][c - 1 + j] = v[i][j]; } return chain; },
+          clearContent() { for (let i = 0; i < nr; i++) if (data[r - 1 + i]) for (let j = 0; j < nc; j++) data[r - 1 + i][c - 1 + j] = ''; while (data.length && data[data.length - 1].every((x) => x === '')) data.pop(); return chain; },
+          setFontWeight: () => chain, setNumberFormat: () => chain,
+        };
+      },
+      setFrozenRows() { }, setColumnWidth() { }, hideColumns() { },
+    };
+    return sh;
+  }
+  const ss = {
+    getName: () => 'Karaoke Songs',
+    getSheetByName: (n) => (state.sheets[n] ? sheetObj(n) : null),
+    insertSheet: (n) => { state.sheets[n] = []; return sheetObj(n); },
+    toast() { },
+  };
+  const resp = (r) => ({
+    getResponseCode: () => r.status,
+    getContentText: () => r.body.toString('utf8'),
+    getContent: () => Array.from(new Int8Array(r.body.buffer, r.body.byteOffset, r.body.length)),
+  });
+  const ctx = {
+    SpreadsheetApp: { getActiveSpreadsheet: () => ss, getUi: () => { throw new Error('no ui'); } },
+    UrlFetchApp: {
+      fetch: (url, o = {}) => resp(drive.handle('GET', url, o.headers || {})),
+      fetchAll: (reqs) => reqs.map((q) => resp(drive.handle('GET', q.url, q.headers || {}))),
+    },
+    ScriptApp: { getOAuthToken: () => 'tok-123', newTrigger: () => chain, getProjectTriggers: () => [], deleteTrigger() { } },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => state.props[k] ?? null, setProperty: (k, v) => { state.props[k] = String(v); } }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() { } }) },
+    ContentService: { createTextOutput: (s) => ({ setMimeType() { return this; }, getContent: () => s }), MimeType: { JSON: 'json' } },
+    Logger: { log: (...a) => console.log('[gas]', ...a) },
+    console,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(codePath, 'utf8') + '\n;this.__doGet = doGet; this.__scanAll = scanAll; this.__setup = setup; this.__set = (k,v)=>{ eval(k + "=" + JSON.stringify(v)); };', ctx);
+  return {
+    doGet(params) { const out = ctx.__doGet({ parameter: params }).getContent(); save(); return out; },
+    scanAll() { ctx.__scanAll(); save(); },
+    set: (k, v) => ctx.__set(k, v),
+    state: () => state,
+  };
+}
+
+module.exports = { makeDrive, makeGas };

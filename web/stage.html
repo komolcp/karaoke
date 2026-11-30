@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<title>จอเนื้อร้อง</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
+  canvas { display: block; width: 100vw; height: 100vh; object-fit: contain; }
+  #hint { position: fixed; left: 0; right: 0; bottom: 12px; text-align: center; color: #fff8; font: 14px Tahoma, sans-serif; transition: opacity 1s; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<div id="hint">ดับเบิลคลิกเพื่อเต็มจอ • ปุ่มลัดทุกปุ่มใช้ในหน้าต่างนี้ได้</div>
+<script src="stage-win.js"></script>
+</body>
+</html>
