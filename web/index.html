@@ -18,7 +18,7 @@
   <div class="brand"><span class="logo">♪</span><span class="brand-t">คาราโอเกะ</span></div>
   <div class="search">
     <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M10 2a8 8 0 0 1 6.32 12.9l5.4 5.39-1.42 1.42-5.39-5.4A8 8 0 1 1 10 2Zm0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z"/></svg>
-    <input id="q" type="search" placeholder="ค้นหาชื่อเพลง ศิลปิน หรือรหัส" autocomplete="off" spellcheck="false" enterkeyhint="search">
+    <input id="q" type="search" name="karaoke-song-search" placeholder="ค้นหาชื่อเพลง ศิลปิน หรือรหัส" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" data-lpignore="true" data-1p-ignore data-form-type="other">
   </div>
   <nav class="tabs" id="tabs">
     <button data-f="all" class="on">ทั้งหมด</button>
@@ -115,9 +115,12 @@
     <div class="sheet-head"><h2>เข้าใช้คลังเพลง</h2></div>
     <div class="sheet-body">
       <p class="hint">ใส่ PIN ของคลังเพลง (ใส่ครั้งเดียว เครื่องนี้จะจำไว้)</p>
-      <label class="field"><span>รหัสผ่าน (PIN)</span><input id="cPin" type="password" inputmode="text" autocomplete="off"></label>
+      <form id="pinForm" onsubmit="return false" autocomplete="on">
+        <input type="text" name="username" autocomplete="username" value="karaoke" hidden aria-hidden="true">
+        <label class="field"><span>รหัสผ่าน (PIN)</span><input id="cPin" name="karaoke-pin" type="password" inputmode="text" autocomplete="current-password"></label>
+      </form>
       <details class="adv"><summary>ขั้นสูง: เปลี่ยน URL ของ Apps Script</summary>
-        <label class="field"><span>URL ของ Web app</span><input id="cUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>
+        <label class="field"><span>URL ของ Web app</span><input id="cUrl" type="url" name="karaoke-script-url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" data-lpignore="true" data-form-type="other"></label>
       </details>
       <div class="row"><button id="btnConnect" class="primary wide">เชื่อมต่อ</button></div>
       <p class="err" id="cErr"></p>

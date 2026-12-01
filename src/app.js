@@ -6,7 +6,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.2.1';
+const APP_VERSION = '2.2.2';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -1034,6 +1034,13 @@ async function init() {
 function wire() {
   $('musicVol').value = settings.musicVol * 100; $('micVol').value = settings.micVol * 100; $('echo').value = settings.echo * 100;
   $('btnMelody').classList.toggle('on', settings.melodyOn);
+  // browsers' password managers sometimes autofill the saved URL into the search box: clear it
+  const looksAutofilled = (v) => /^https?:\/\//i.test(v) || v === LS.get('pin', '\u0000');
+  const scrubSearch = () => { const q = $('q'); if (q.value && looksAutofilled(q.value) && document.activeElement !== q) { q.value = ''; applyFilter(); } };
+  [300, 1200, 3000].forEach((ms) => setTimeout(scrubSearch, ms));
+  $('q').addEventListener('change', scrubSearch);
+  $('q').addEventListener('animationstart', (e) => { if (e.animationName === 'k-autofill') setTimeout(scrubSearch, 50); });
+  $('pinForm').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('btnConnect').click(); } });
   $('q').addEventListener('input', applyFilter);
   document.addEventListener('keydown', onKey);
   $('vlist').addEventListener('scroll', renderList, { passive: true });

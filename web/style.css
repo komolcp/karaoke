@@ -302,3 +302,7 @@ body.is-copy #btnMic, body.is-copy .ctl .vol:nth-of-type(2), body.is-copy .ctl .
   .plbar button { padding: 8px 10px; }
 }
 button.danger { background: #c9344d; color: #fff; border: 0; }
+/* detect + neutralise browser autofill in the search box */
+@keyframes k-autofill { from { opacity: 1; } to { opacity: 1; } }
+.search input:-webkit-autofill { animation-name: k-autofill; animation-duration: 1ms; -webkit-text-fill-color: var(--text); -webkit-box-shadow: 0 0 0 40px var(--bg) inset; caret-color: var(--text); }
+.search input:autofill { animation-name: k-autofill; animation-duration: 1ms; }
