@@ -52,7 +52,8 @@ function makeDrive(root) {
   return { handle, byId, idOf };
 }
 
-function makeGas(codePath, drive, statePath) {
+function makeGas(codePath, driveIn, statePath) {
+  let drive = driveIn;
   let state = { sheets: {}, props: {} };
   if (statePath && fs.existsSync(statePath)) state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
   const save = () => statePath && fs.writeFileSync(statePath, JSON.stringify(state));
@@ -69,6 +70,7 @@ function makeGas(codePath, drive, statePath) {
           setValues(v) { for (let i = 0; i < nr; i++) { data[r - 1 + i] = data[r - 1 + i] || []; for (let j = 0; j < nc; j++) data[r - 1 + i][c - 1 + j] = v[i][j]; } return chain; },
           clearContent() { for (let i = 0; i < nr; i++) if (data[r - 1 + i]) for (let j = 0; j < nc; j++) data[r - 1 + i][c - 1 + j] = ''; while (data.length && data[data.length - 1].every((x) => x === '')) data.pop(); return chain; },
           setFontWeight: () => chain, setNumberFormat: () => chain,
+          getValue: () => ((data[r - 1] || [])[c - 1] ?? ''),
         };
       },
       setFrozenRows() { }, setColumnWidth() { }, hideColumns() { },
@@ -81,6 +83,7 @@ function makeGas(codePath, drive, statePath) {
     insertSheet: (n) => { state.sheets[n] = []; return sheetObj(n); },
     toast() { },
   };
+  const stats = { listCalls: 0, fetches: 0 };
   const resp = (r) => ({
     getResponseCode: () => r.status,
     getContentText: () => r.body.toString('utf8'),
@@ -89,15 +92,23 @@ function makeGas(codePath, drive, statePath) {
   const ctx = {
     SpreadsheetApp: { getActiveSpreadsheet: () => ss, getUi: () => { throw new Error('no ui'); } },
     UrlFetchApp: {
-      fetch: (url, o = {}) => resp(drive.handle('GET', url, o.headers || {})),
-      fetchAll: (reqs) => reqs.map((q) => resp(drive.handle('GET', q.url, q.headers || {}))),
+      fetch: (url, o = {}) => { stats.fetches++; return resp(drive.handle('GET', url, o.headers || {})); },
+      fetchAll: (reqs) => reqs.map((q) => { stats.fetches++; return resp(drive.handle('GET', q.url, q.headers || {})); }),
     },
+    Drive: { Files: { list: (o) => {
+      const u = new URL('http://x/drive/v3/files');
+      u.searchParams.set('q', o.q);
+      const r = drive.handle('GET', u.pathname + u.search, { Authorization: 'Bearer tok-1' });
+      stats.listCalls++;
+      return JSON.parse(r.body.toString());
+    } } },
     ScriptApp: { getOAuthToken: () => 'tok-123', newTrigger: () => chain, getProjectTriggers: () => [], deleteTrigger() { } },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => state.props[k] ?? null, setProperty: (k, v) => { state.props[k] = String(v); } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() { } }) },
     ContentService: { createTextOutput: (s) => ({ setMimeType() { return this; }, getContent: () => s }), MimeType: { JSON: 'json' } },
     Logger: { log: (...a) => console.log('[gas]', ...a) },
     console,
+    __DEBUG: true,
   };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(codePath, 'utf8') + '\n;this.__doGet = doGet; this.__doPost = doPost; this.__scanAll = scanAll; this.__setup = setup; this.__set = (k,v)=>{ eval(k + "=" + JSON.stringify(v)); };', ctx);
@@ -107,6 +118,8 @@ function makeGas(codePath, drive, statePath) {
     scanAll() { ctx.__scanAll(); save(); },
     set: (k, v) => ctx.__set(k, v),
     state: () => state,
+    stats,
+    setDrive: (d) => { drive = d; },
   };
 }
 

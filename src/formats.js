@@ -258,3 +258,53 @@ export function loadMidiSong(f) {
     };
   }
 }
+
+/* ---------------- metadata from partial downloads (library scan in the browser) ---------------- */
+const emkXor = (b, offset) => { const o = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) o[i] = b[i] ^ EMK_KEY[(i + offset) & 7]; return o; };
+const parseInfoText = (txt) => {
+  const kv = {};
+  for (const l of txt.split(/\r?\n/)) { const i = l.indexOf('='); if (i > 0) kv[l.slice(0, i).trim().toUpperCase()] = l.slice(i + 1).trim(); }
+  return kv;
+};
+/** try to find the SONG_INFO block in the first bytes of an EMK (it sits near the start) */
+export function emkInfoFromPrefix(prefix) {
+  const dec = emkXor(prefix, 0);
+  if (latin(dec, 0, 5) !== '.SFDS') throw new Error('not emk');
+  for (let i = 0x20; i < dec.length - 2; i++) {
+    if (dec[i] !== 0x78 || ![0x01, 0x5e, 0x9c, 0xda].includes(dec[i + 1])) continue;
+    try {
+      const txt = TIS.decode(unzlibSync(dec.subarray(i, Math.min(dec.length, i + 4096))));
+      if (/^(CODE|TITLE|ARTIST|TYPE)=/m.test(txt)) return parseInfoText(txt);
+    } catch { /* not a complete stream here */ }
+  }
+  const dv = new DataView(dec.buffer, dec.byteOffset, dec.byteLength);
+  return { _tbl: [Number(dv.getBigUint64(0x22, true)), Number(dv.getBigUint64(0x2a, true))] };
+}
+/** exact path: header table bytes (absolute offset tblStart) -> SONG_INFO byte range */
+export function emkInfoRange(tableBytes, tblStart) {
+  const dec = emkXor(tableBytes, tblStart);
+  const dv = new DataView(dec.buffer, dec.byteOffset, dec.byteLength);
+  let p = 0, found = null;
+  const val = () => {
+    const t = dec[p++];
+    if (t === 2) return dec[p++];
+    if (t === 3) { const v = dv.getUint16(p, true); p += 2; return v; }
+    if (t === 4) { const v = dv.getUint32(p, true); p += 4; return v; }
+    if (t === 6) { const n = dec[p++]; const s = latin(dec, p, n); p += n; return s; }
+    throw new Error('type');
+  };
+  while (p < dec.length - 4 && !found) {
+    if (latin(dec, p, 4) !== 'SFDS') { p++; continue; }
+    p += 4;
+    const tag = val(); const v = []; for (let i = 0; i < 6; i++) v.push(val()); p += 16; val(); val();
+    if (tag === 'SONG_INFO') found = [v[2], v[3]];
+  }
+  return found;
+}
+export function emkInfoFromBlock(block, start) { return parseInfoText(TIS.decode(unzlibSync(emkXor(block, start)))); }
+export function lyrHeader(bytes) { const l = TIS.decode(bytes).split(/\r?\n/); return { title: (l[0] || '').trim(), artist: (l[1] || '').trim(), key: (l[2] || '').trim() }; }
+export function karHeader(bytes) {
+  const s = TIS.decode(bytes);
+  const m = s.match(/@T([^\x00-\x1f@]{1,80})/g) || [];
+  return { title: m[0] ? m[0].slice(2).trim() : '', artist: m[1] ? m[1].slice(2).trim() : '' };
+}

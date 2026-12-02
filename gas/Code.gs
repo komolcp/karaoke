@@ -8,9 +8,11 @@ const PIN = '1234';            // รหัสผ่านที่ต้อง�
 const MUSIC_FOLDER = 'Karaoke'; // ชื่อโฟลเดอร์เพลงใน My Drive หรือวาง ID ของโฟลเดอร์
 
 /* ============================================================ */
-const VERSION = '1.1';
+const VERSION = '1.2';
 const SHEET_NAME = 'Songs';
-const HEAD = ['id', 'file', 'folder', 'ext', 'kind', 'size', 'modified', 'code', 'title', 'artist', 'key', 'lyrId', 'curId', 'lrcId', 'status'];
+const HEAD = ['id', 'file', 'folder', 'ext', 'kind', 'size', 'modified', 'code', 'title', 'artist', 'key', 'lyrId', 'curId', 'lrcId', 'status', 'parentId'];
+const FOLDER_SHEET = '_Folders';
+const F_HEAD = ['id', 'parent', 'path', 'files', 'bytes', 'seen', 'todo'];
 const C = {}; HEAD.forEach((h, i) => (C[h] = i));
 const MIDI_EXT = ['emk', 'kar', 'mid', 'midi'];
 const AUDIO_EXT = ['mp3', 'm4a', 'wav', 'ogg', 'flac', 'aac', 'wma'];
@@ -31,11 +33,13 @@ function doGet(e) {
     if (a === 'ping') out = { ok: true, version: VERSION, name: SpreadsheetApp.getActiveSpreadsheet().getName(), stamp: getStamp_() };
     else if (a === 'token') out = { token: ScriptApp.getOAuthToken(), ttl: 3000 };
     else if (a === 'list') out = listSongs_(p.since);
-    else if (a === 'scan') out = scanStep_(20 * 1000, p.restart === '1');
+    else if (a === 'scan') out = scanStep_(20 * 1000, p.restart === '1', false);
+    else if (a === 'pending') out = pendingMeta_(Number(p.limit) || 300);
     else if (a === 'playlists') out = getPlaylists_();
     else throw new Error('ไม่รู้จักคำสั่ง ' + a);
   } catch (err) {
     out = { error: String(err && err.message || err) };
+    try { if (typeof __DEBUG !== 'undefined') out.stack = String(err.stack); } catch (e) { }
   }
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
@@ -52,6 +56,7 @@ function doPost(e) {
       if (b.a === 'plSet') out = setPlaylist_(String(b.name || '').trim(), b.items || [], String(b.by || ''));
       else if (b.a === 'plDelete') out = deletePlaylist_(String(b.name || ''));
       else if (b.a === 'plRename') out = renamePlaylist_(String(b.from || ''), String(b.to || '').trim());
+      else if (b.a === 'meta') out = saveMeta_(b.items || []);
       else throw new Error('ไม่รู้จักคำสั่ง ' + b.a);
     } finally { lock.releaseLock(); }
   } catch (err) {
@@ -134,7 +139,7 @@ function listSongs_(since) {
   for (const r of rows) {
     const st = r[C.status];
     if (r[C.kind] === 'sf') { soundfonts.push({ id: r[C.id], name: String(r[C.file]), size: Number(r[C.size]) || 0, modified: String(r[C.modified]) }); continue; }
-    if (!r[C.id] || st === 'unsupported' || st === 'aux') continue;
+    if (!r[C.id] || st === 'unsupported' || st === 'aux' || st === 'deleted') continue;
     songs.push([r[C.id], r[C.ext], r[C.kind], String(r[C.code]), String(r[C.title]), String(r[C.artist]), String(r[C.key]),
       Number(r[C.size]) || 0, String(r[C.modified]), r[C.lyrId] || '', r[C.curId] || '', r[C.lrcId] || '', String(r[C.folder])]);
   }
@@ -161,7 +166,7 @@ function setup() {
 /** สแกนจนจบ (ถ้าใช้เวลานานจะตั้งเวลาให้ทำต่อเองทุก 1 นาที) */
 function scanAll() {
   clearContinue_();
-  let r = scanStep_(4.5 * 60 * 1000, true);
+  let r = scanStep_(4.5 * 60 * 1000, true, true);
   if (!r.done) {
     ScriptApp.newTrigger('scanContinue').timeBased().after(60 * 1000).create();
   }
@@ -170,8 +175,8 @@ function scanAll() {
 }
 function scanContinue() {
   clearContinue_();
-  const r = scanStep_(4.5 * 60 * 1000, false);
-  if (!r.done) ScriptApp.newTrigger('scanContinue').timeBased().after(60 * 1000).create();
+  const r = scanStep_(4.5 * 60 * 1000, false, true);
+  if (!r.done && !r.quota) ScriptApp.newTrigger('scanContinue').timeBased().after(60 * 1000).create();
 }
 function clearContinue_() {
   ScriptApp.getProjectTriggers().forEach((t) => { if (t.getHandlerFunction() === 'scanContinue') ScriptApp.deleteTrigger(t); });
@@ -189,6 +194,8 @@ function sheet_() {
     sh.getRange('H:H').setNumberFormat('@');
     sh.setColumnWidth(C.title + 1, 260); sh.setColumnWidth(C.artist + 1, 180); sh.setColumnWidth(C.file + 1, 220);
     sh.hideColumns(C.lyrId + 1, 3);
+  } else if (sh.getRange(1, HEAD.length).getValue() !== HEAD[HEAD.length - 1]) {
+    sh.getRange(1, 1, 1, HEAD.length).setValues([HEAD]).setFontWeight('bold').setBackground('#1f2a48').setFontColor('#ffffff');
   }
   return sh;
 }
@@ -219,38 +226,25 @@ function driveJson_(url) {
   return JSON.parse(r.getContentText());
 }
 
-/** list every file under the music folder (follows folder shortcuts) */
-function listTree_(rootId) {
-  const folders = { [rootId]: { name: '', parent: null, path: '' } };
-  const files = [];
-  const queue = [rootId];
-  const seen = {};
-  while (queue.length) {
-    const fid = queue.shift();
-    if (seen[fid]) continue; seen[fid] = true;
-    let token = '';
-    do {
-      const q = "'" + fid + "' in parents and trashed = false";
-      const url = DRIVE + '?q=' + encodeURIComponent(q) + '&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true' +
-        '&fields=' + encodeURIComponent('nextPageToken,files(id,name,mimeType,size,modifiedTime,shortcutDetails)') + (token ? '&pageToken=' + token : '');
-      const res = driveJson_(url);
-      for (const f of res.files || []) {
-        let id = f.id, mime = f.mimeType;
-        if (mime === 'application/vnd.google-apps.shortcut' && f.shortcutDetails) { id = f.shortcutDetails.targetId; mime = f.shortcutDetails.targetMimeType; }
-        if (mime === 'application/vnd.google-apps.folder') {
-          folders[id] = { name: f.name, parent: fid, path: (folders[fid].path ? folders[fid].path + '/' : '') + f.name };
-          queue.push(id);
-        } else if (mime.indexOf('application/vnd.google-apps') !== 0) {
-          files.push({ id, name: f.name, parent: fid, size: Number(f.size || 0), modified: f.modifiedTime || '' });
-        }
-      }
-      token = res.nextPageToken || '';
-    } while (token);
-  }
-  return { folders, files };
+/** list the direct children of one folder (Drive advanced service: no UrlFetch quota used) */
+function listChildren_(folderId) {
+  const out = [];
+  let token = null;
+  do {
+    const res = Drive.Files.list({
+      q: "'" + folderId + "' in parents and trashed = false", pageSize: 1000, pageToken: token || undefined,
+      fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,shortcutDetails)', supportsAllDrives: true, includeItemsFromAllDrives: true,
+    });
+    for (const f of res.files || []) {
+      let id = f.id, mime = f.mimeType;
+      if (mime === 'application/vnd.google-apps.shortcut' && f.shortcutDetails) { id = f.shortcutDetails.targetId; mime = f.shortcutDetails.targetMimeType; }
+      out.push({ id, name: f.name, folder: mime === 'application/vnd.google-apps.folder', google: String(mime).indexOf('application/vnd.google-apps') === 0, size: Number(f.size || 0), modified: f.modifiedTime || '' });
+    }
+    token = res.nextPageToken;
+  } while (token);
+  return out;
 }
 
-/* ---------------- scanning ---------------- */
 function kindOf_(ext) {
   if (MIDI_EXT.indexOf(ext) >= 0) return 'midi';
   if (AUDIO_EXT.indexOf(ext) >= 0) return 'audio';
@@ -264,111 +258,217 @@ function splitName_(name) {
   return i > 0 ? [name.slice(0, i), name.slice(i + 1).toLowerCase()] : [name, ''];
 }
 
-/**
- * One scan step. Phase 1 (restart or first run): list Drive tree and reconcile with the sheet.
- * Phase 2: read metadata of pending files (EMK info, NCN .lyr header, KAR @T) until time runs out.
+/* ---------------- incremental scan ----------------
+ * Every folder's signature (number of files + total bytes of its own files) is kept in the hidden sheet "_Folders".
+ * A folder whose signature is unchanged is skipped (its song rows are left alone); only changed folders are re-read.
+ * Sub-folders are always visited (cheap metadata listing), so changes deep in the tree are still found.
+ * Song metadata (EMK title/artist/key, NCN .lyr header) is read by the web app in the browser and saved via doPost 'meta'.
  */
-function scanStep_(budgetMs, restart) {
+function folderSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(FOLDER_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(FOLDER_SHEET);
+    sh.getRange(1, 1, 1, F_HEAD.length).setValues([F_HEAD]).setFontWeight('bold');
+    sh.getRange('A:B').setNumberFormat('@');
+    try { sh.hideSheet(); } catch (e) { }
+  }
+  return sh;
+}
+function readAll_(sh, width) {
+  const n = sh.getLastRow() - 1;
+  return n > 0 ? sh.getRange(2, 1, n, width).getValues() : [];
+}
+/** write only the rows that changed (grouped into contiguous runs); fall back to one full write if too scattered */
+function writeDirty_(sh, rows, dirty, width, oldCount) {
+  const idx = Object.keys(dirty).filter((k) => k !== 'all').map(Number).filter((i) => i < rows.length).sort((a, b) => a - b);
+  if (dirty.all || rows.length < oldCount) { // compacted / shrunk: full rewrite
+    if (rows.length) sh.getRange(2, 1, rows.length, width).setValues(rows);
+    if (oldCount > rows.length) sh.getRange(2 + rows.length, 1, oldCount - rows.length, width).clearContent();
+    return;
+  }
+  if (false) {
+    if (rows.length) sh.getRange(2, 1, rows.length, width).setValues(rows);
+    sh.getRange(2 + rows.length, 1, oldCount - rows.length, width).clearContent();
+    return;
+  }
+  const runs = [];
+  for (const i of idx) { const r = runs[runs.length - 1]; if (r && i === r[1] + 1) r[1] = i; else runs.push([i, i]); }
+  if (runs.length > 150) { sh.getRange(2, 1, rows.length, width).setValues(rows); return; }
+  for (const [a, b] of runs) sh.getRange(2 + a, 1, b - a + 1, width).setValues(rows.slice(a, b + 1));
+}
+
+function scanStep_(budgetMs, restart, serverMeta) {
   const t0 = Date.now();
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) return { busy: true, done: false };
   try {
     const props = PropertiesService.getScriptProperties();
-    const sh = sheet_();
-    const n = sh.getLastRow() - 1;
-    let rows = n > 0 ? sh.getRange(2, 1, n, HEAD.length).getValues() : [];
-    let listed = false;
-    if (restart || props.getProperty('scanPhase') !== 'meta') {
-      rows = reconcile_(rows);
-      props.setProperty('scanPhase', 'meta');
-      listed = true;
+    let gen = Number(props.getProperty('scanGen') || 0);
+    let phase = props.getProperty('scanPhase') || '';
+    const sh = sheet_(), fsh = folderSheet_();
+    const oldCount = Math.max(0, sh.getLastRow() - 1), oldF = Math.max(0, fsh.getLastRow() - 1);
+    let rows = oldCount ? sh.getRange(2, 1, oldCount, HEAD.length).getValues() : [];
+    let folders = readAll_(fsh, F_HEAD.length);
+    const rootId = musicFolderId_();
+    if (restart || (phase !== 'walk' && phase !== 'meta')) {
+      gen++; props.setProperty('scanGen', String(gen)); phase = 'walk'; props.setProperty('scanPhase', phase);
+      if (!folders.some((f) => f[0] === rootId)) folders.push([rootId, '', '', -1, -1, 0, gen]);
+      folders.forEach((f) => { if (f[0] === rootId) f[6] = gen; });
     }
-    // phase 2
-    const pend = [];
-    rows.forEach((r, i) => { if (r[C.status] === 'pending') pend.push(i); });
-    let done = 0;
-    const BATCH = 25;
-    for (let k = 0; k < pend.length && Date.now() - t0 < budgetMs; k += BATCH) {
-      const idx = pend.slice(k, k + BATCH);
-      readMetaBatch_(idx.map((i) => rows[i]));
-      done += idx.length;
+    const dirty = {};
+    let changedFolders = 0, skippedFolders = 0, visited = 0;
+    if (phase === 'walk') {
+      const byId = {}, byParent = {};
+      rows.forEach((r, i) => { if (r[C.id]) { byId[r[C.id]] = i; (byParent[r[C.parentId]] ||= []).push(i); } });
+      const fIdx = {}; folders.forEach((f, i) => (fIdx[f[0]] = i));
+      const auxCache = {};
+      const auxList = (fid) => auxCache[fid] || (auxCache[fid] = listChildren_(fid));
+      let walkDone = false;
+      while (Date.now() - t0 < budgetMs) {
+        const fi = folders.findIndex((f) => Number(f[6]) === gen && Number(f[5]) !== gen);
+        if (fi < 0) { walkDone = true; break; }
+        const F = folders[fi];
+        const kids = listChildren_(F[0]);
+        auxCache[F[0]] = kids;
+        visited++;
+        // sub-folders: always queue them
+        for (const k of kids) if (k.folder) {
+          const path = (F[2] ? F[2] + '/' : '') + k.name;
+          if (fIdx[k.id] === undefined) { fIdx[k.id] = folders.length; folders.push([k.id, F[0], path, -1, -1, 0, gen]); }
+          else { const g = folders[fIdx[k.id]]; g[1] = F[0]; g[2] = path; g[6] = gen; }
+        }
+        const files = kids.filter((k) => !k.folder && !k.google);
+        const cnt = files.length, bytes = files.reduce((a, k) => a + k.size, 0);
+        if (Number(F[3]) === cnt && Number(F[4]) === bytes) { skippedFolders++; F[5] = gen; continue; }
+        changedFolders++;
+        // re-read this folder's files
+        const sibling = (name) => { const gp = F[1]; if (!gp) return null; const g = auxList(gp).find((x) => x.folder && x.name.toLowerCase() === name); return g ? g.id : null; };
+        const findAux = (base, ext, sub) => {
+          const want = (base + '.' + ext).toLowerCase();
+          const here = files.find((x) => x.name.toLowerCase() === want); if (here) return here.id;
+          if (!sub) return '';
+          const sf = sibling(sub); if (!sf) return '';
+          const hit = auxList(sf).find((x) => !x.folder && x.name.toLowerCase() === want);
+          return hit ? hit.id : '';
+        };
+        const keep = {};
+        for (const f of files) {
+          const [base, ext] = splitName_(f.name);
+          const kind = kindOf_(ext);
+          if (!kind || kind === 'aux') continue;
+          keep[f.id] = true;
+          let lyr = '', cur = '', lrc = '';
+          if (kind === 'midi' && ext !== 'emk') { lyr = findAux(base, 'lyr', 'lyrics'); cur = findAux(base, 'cur', 'cursor'); }
+          if (kind === 'audio' || kind === 'video') lrc = findAux(base, 'lrc', '');
+          const i = byId[f.id];
+          if (i !== undefined && String(rows[i][C.modified]) === f.modified && rows[i][C.status] !== 'deleted') {
+            const r = rows[i];
+            if (r[C.file] !== f.name || r[C.folder] !== F[2] || r[C.parentId] !== F[0] || r[C.lyrId] !== lyr || r[C.curId] !== cur || r[C.lrcId] !== lrc || Number(r[C.size]) !== f.size) {
+              r[C.file] = f.name; r[C.folder] = F[2]; r[C.parentId] = F[0]; r[C.size] = f.size; r[C.lyrId] = lyr; r[C.curId] = cur; r[C.lrcId] = lrc;
+              if (kind === 'midi' && ext !== 'emk' && lyr && r[C.status] === 'ok' && r[C.title] === base) r[C.status] = 'pending';
+              dirty[i] = 1;
+            }
+            continue;
+          }
+          const r = i !== undefined ? rows[i] : new Array(HEAD.length).fill('');
+          r.length = HEAD.length;
+          for (let j = 0; j < HEAD.length; j++) if (r[j] === undefined) r[j] = '';
+          r[C.id] = f.id; r[C.file] = f.name; r[C.folder] = F[2]; r[C.ext] = ext; r[C.kind] = kind;
+          r[C.size] = f.size; r[C.modified] = f.modified; r[C.lyrId] = lyr; r[C.curId] = cur; r[C.lrcId] = lrc; r[C.parentId] = F[0];
+          r[C.code] = kind === 'midi' ? base : ''; r[C.title] = base; r[C.artist] = ''; r[C.key] = '';
+          if (kind === 'sf') r[C.status] = 'ok';
+          else if (kind !== 'midi') {
+            const m = base.match(/^(.*?)\s+-\s+(.*)$/);
+            if (m) { r[C.artist] = m[1].trim(); r[C.title] = m[2].trim(); }
+            r[C.status] = 'ok';
+          } else r[C.status] = 'pending';
+          if (i === undefined) { byId[f.id] = rows.length; dirty[rows.length] = 1; rows.push(r); }
+          else dirty[i] = 1;
+        }
+        // files that left this folder
+        for (const i of byParent[F[0]] || []) if (!keep[rows[i][C.id]] && rows[i][C.parentId] === F[0] && rows[i][C.status] !== 'deleted') { rows[i][C.status] = 'deleted'; dirty[i] = 1; }
+        F[3] = cnt; F[4] = bytes; F[5] = gen;
+      }
+      if (walkDone) {
+        // folders not reached this round were removed: drop them and their songs, then compact
+        const live = {}; folders.forEach((f) => { if (Number(f[5]) === gen) live[f[0]] = true; });
+        folders = folders.filter((f) => live[f[0]]);
+        const before = rows.length;
+        rows = rows.filter((r) => r[C.id] && r[C.status] !== 'deleted' && (live[r[C.parentId]] || !r[C.parentId]));
+        // rows without parentId (from older versions) that weren't seen in any folder are gone too
+        rows = rows.filter((r) => r[C.parentId]);
+        if (rows.length !== before) dirty.all = 1;
+        phase = 'meta'; props.setProperty('scanPhase', phase);
+      }
     }
-    writeRows_(sh, rows);
-    const left = pend.length - done;
-    if (left === 0) props.setProperty('scanPhase', 'done');
-    if (listed || done) bumpStamp_();
-    const songs = rows.filter((r) => r[C.status] !== 'aux' && r[C.status] !== 'unsupported' && r[C.kind] !== 'sf').length;
-    return { done: left === 0, pending: left, processed: done, total: songs, listed };
+    // write folders (small) and changed song rows
+    if (folders.length) fsh.getRange(2, 1, folders.length, F_HEAD.length).setValues(folders);
+    if (oldF > folders.length) fsh.getRange(2 + folders.length, 1, oldF - folders.length, F_HEAD.length).clearContent();
+    let processed = 0, quota = false;
+    if (phase === 'meta' && serverMeta) {
+      // editor / background run: read metadata on the server (UrlFetch has a daily quota, so cap it)
+      const day = new Date().toISOString().slice(0, 10);
+      let used = Number(props.getProperty('fetch:' + day) || 0);
+      const pend = []; rows.forEach((r, i) => { if (r[C.status] === 'pending') pend.push(i); });
+      for (let k = 0; k < pend.length && Date.now() - t0 < budgetMs; k += 25) {
+        if (used > 15000) { quota = true; break; }
+        const idx = pend.slice(k, k + 25);
+        readMetaBatch_(idx.map((i) => rows[i]));
+        idx.forEach((i) => (dirty[i] = 1));
+        processed += idx.length; used += idx.length;
+      }
+      props.setProperty('fetch:' + day, String(used));
+    }
+    writeDirty_(sh, rows, dirty, HEAD.length, oldCount);
+    let pending = 0, songs = 0;
+    for (const r of rows) { if (r[C.status] === 'pending') pending++; if (r[C.status] !== 'aux' && r[C.status] !== 'unsupported' && r[C.status] !== 'deleted' && r[C.kind] !== 'sf') songs++; }
+    if (phase === 'meta' && pending === 0) { phase = 'done'; props.setProperty('scanPhase', 'done'); }
+    if (Object.keys(dirty).length || processed) bumpStamp_();
+    return { done: phase === 'done' || (phase === 'meta' && !serverMeta), walking: phase === 'walk', pending, processed, total: songs, folders: folders.length, visited, changedFolders, skippedFolders, quota };
   } finally {
     lock.releaseLock();
   }
 }
 
-function writeRows_(sh, rows) {
-  const old = sh.getLastRow() - 1;
-  if (rows.length) sh.getRange(2, 1, rows.length, HEAD.length).setValues(rows);
-  if (old > rows.length) sh.getRange(2 + rows.length, 1, old - rows.length, HEAD.length).clearContent();
+/** pending songs whose metadata the web app should read */
+function pendingMeta_(limit) {
+  const sh = sheet_();
+  const rows = readAll_(sh, HEAD.length);
+  const items = [];
+  let total = 0;
+  for (const r of rows) {
+    if (r[C.status] !== 'pending') continue;
+    total++;
+    if (items.length < limit) items.push([r[C.id], r[C.ext], Number(r[C.size]) || 0, r[C.lyrId] || '', r[C.file]]);
+  }
+  return { items, total };
 }
-
-function reconcile_(rows) {
-  const tree = listTree_(musicFolderId_());
-  const byId = {};
-  rows.forEach((r) => { if (r[C.id]) byId[r[C.id]] = r; });
-  // index aux files (.lyr .cur .lrc) by folder|basename and folder children by name
-  const aux = {}, childByName = {};
-  for (const fid in tree.folders) {
-    const f = tree.folders[fid];
-    if (f.parent) childByName[f.parent + '|' + f.name.toLowerCase()] = fid;
+/** save metadata read by the web app: items = [{id, code, title, artist, key, status}] */
+function saveMeta_(items) {
+  const sh = sheet_();
+  const n = sh.getLastRow() - 1;
+  if (n <= 0 || !items.length) return { ok: true, saved: 0 };
+  const rows = sh.getRange(2, 1, n, HEAD.length).getValues();
+  const at = {}; rows.forEach((r, i) => (at[r[C.id]] = i));
+  const dirty = {};
+  let saved = 0;
+  for (const it of items) {
+    const i = at[it.id]; if (i === undefined) continue;
+    const r = rows[i];
+    if (r[C.status] !== 'pending') continue;
+    if (it.code) r[C.code] = String(it.code).slice(0, 40);
+    if (it.title) r[C.title] = String(it.title).slice(0, 200);
+    r[C.artist] = String(it.artist || '').slice(0, 200);
+    r[C.key] = String(it.key || '').slice(0, 20);
+    r[C.status] = it.status === 'unsupported' ? 'unsupported' : 'ok';
+    dirty[i] = 1; saved++;
   }
-  for (const f of tree.files) {
-    const [base, ext] = splitName_(f.name);
-    if (ext === 'lyr' || ext === 'cur' || ext === 'lrc') aux[f.parent + '|' + base.toLowerCase() + '.' + ext] = f.id;
-  }
-  const findAux = (parent, base, ext, sub) => {
-    const b = base.toLowerCase() + '.' + ext;
-    if (aux[parent + '|' + b]) return aux[parent + '|' + b];
-    const gp = tree.folders[parent] && tree.folders[parent].parent;
-    if (gp && sub) {
-      const sf = childByName[gp + '|' + sub];
-      if (sf && aux[sf + '|' + b]) return aux[sf + '|' + b];
-    }
-    return '';
-  };
-  const out = [];
-  for (const f of tree.files) {
-    const [base, ext] = splitName_(f.name);
-    const kind = kindOf_(ext);
-    if (!kind || kind === 'aux') continue;
-    const folderPath = tree.folders[f.parent] ? tree.folders[f.parent].path : '';
-    let lyr = '', cur = '', lrc = '';
-    if (kind === 'midi' && ext !== 'emk') { lyr = findAux(f.parent, base, 'lyr', 'lyrics'); cur = findAux(f.parent, base, 'cur', 'cursor'); }
-    if (kind !== 'midi') lrc = findAux(f.parent, base, 'lrc', '');
-    const prev = byId[f.id];
-    if (prev && String(prev[C.modified]) === f.modified && prev[C.status] !== 'pending') {
-      prev[C.file] = f.name; prev[C.folder] = folderPath; prev[C.size] = f.size;
-      prev[C.lyrId] = lyr; prev[C.curId] = cur; prev[C.lrcId] = lrc;
-      out.push(prev);
-      continue;
-    }
-    const r = new Array(HEAD.length).fill('');
-    r[C.id] = f.id; r[C.file] = f.name; r[C.folder] = folderPath; r[C.ext] = ext; r[C.kind] = kind;
-    r[C.size] = f.size; r[C.modified] = f.modified; r[C.lyrId] = lyr; r[C.curId] = cur; r[C.lrcId] = lrc;
-    r[C.code] = kind === 'midi' ? base : '';
-    r[C.title] = base;
-    if (kind === 'sf') {
-      r[C.title] = base; r[C.status] = 'ok';
-    } else if (kind !== 'midi') {
-      const m = base.match(/^(.*?)\s+-\s+(.*)$/);
-      if (m) { r[C.artist] = m[1].trim(); r[C.title] = m[2].trim(); }
-      r[C.status] = 'ok';
-    } else {
-      r[C.status] = 'pending';
-    }
-    out.push(r);
-  }
-  // sort: code then title
-  out.sort((a, b) => String(a[C.kind]).localeCompare(String(b[C.kind])) || String(a[C.code]).localeCompare(String(b[C.code])) || String(a[C.title]).localeCompare(String(b[C.title]), 'th'));
-  return out;
+  writeDirty_(sh, rows, dirty, HEAD.length, n);
+  if (saved) bumpStamp_();
+  let left = 0; for (const r of rows) if (r[C.status] === 'pending') left++;
+  if (!left) PropertiesService.getScriptProperties().setProperty('scanPhase', 'done');
+  return { ok: true, saved, pending: left };
 }
 
 function readMetaBatch_(rows) {

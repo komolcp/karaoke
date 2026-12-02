@@ -1,12 +1,12 @@
 import { Engine, EQ_FREQS } from './engine.js';
 import { Stage, W, H } from './stage.js';
-import { Backend, LS, clearSongCache, storageInfo } from './drive.js';
+import { Backend, LS, clearSongCache, storageInfo, getLibCache, setLibCache } from './drive.js';
 import { loadMidiSong, parseLrc } from './formats.js';
 import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.4.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -52,12 +52,17 @@ async function connect(url, pin) {
   $('connInfo').textContent = `เชื่อมต่อกับ "${ping.name}" แล้ว`;
   return ping;
 }
-async function loadLibrary() {
-  $('scanStatus').textContent = 'กำลังโหลดรายชื่อเพลง…';
+const KIND_ORDER = { midi: 0, audio: 1, video: 2 };
+const collator = new Intl.Collator('th', { numeric: true, sensitivity: 'base' });
+function sortLibrary(list) {
+  return list.sort((a, b) => (KIND_ORDER[a.kind] ?? 3) - (KIND_ORDER[b.kind] ?? 3) || collator.compare(String(a.code || ''), String(b.code || '')) || collator.compare(String(a.title || ''), String(b.title || '')));
+}
+async function loadLibrary(quiet) {
+  if (!quiet) $('scanStatus').textContent = 'กำลังโหลดรายชื่อเพลง…';
   try {
     const lib = await be.library();
-    library = lib.songs.map(indexSong);
-    $('scanStatus').innerHTML = '';
+    library = sortLibrary(lib.songs.map(indexSong));
+    if (!quiet) $('scanStatus').innerHTML = '';
     if (lib.offline) { $('scanStatus').innerHTML = '<span class="offline">ออฟไลน์ – ใช้รายชื่อเพลงที่เก็บไว้</span>'; }
     if (!library.length && lib.stamp === '0') rescan(); // first time: scan automatically
   } catch (e) {
@@ -72,11 +77,12 @@ async function rescan() {
   $('btnEmptyScan').disabled = true;
   try {
     const r = await be.scan((p) => {
-      $('scanStatus').textContent = p.busy ? 'มีเครื่องอื่นกำลังสแกนอยู่ รอสักครู่…' : `กำลังอ่านข้อมูลเพลง… เหลือ ${(p.pending || 0).toLocaleString()} ไฟล์`;
-    });
-    LS.set('lib', null);
-    await loadLibrary();
-    toast(`อัปเดตแล้ว พบเพลง ${library.length.toLocaleString()} เพลง`);
+      $('scanStatus').textContent = p.busy ? 'มีเครื่องอื่นกำลังสแกนอยู่ รอสักครู่…'
+        : p.reading ? `กำลังอ่านข้อมูลเพลง… เหลือ ${(p.pending || 0).toLocaleString()} จาก ${(p.total || 0).toLocaleString()} ไฟล์ (เปิดหน้านี้ไว้จนเสร็จ)`
+        : `กำลังตรวจโฟลเดอร์… ${(p.visited || 0).toLocaleString()} โฟลเดอร์ · ข้ามที่ไม่เปลี่ยน ${(p.skipped || 0).toLocaleString()} · มีเปลี่ยน ${(p.changed || 0).toLocaleString()}`;
+    }, async () => { await loadLibrary(true); }); // new songs show up (by file name) before their details are read
+    await loadLibrary(true);
+    toast(`อัปเดตแล้ว พบเพลง ${library.length.toLocaleString()} เพลง · ตรวจ ${r.visited.toLocaleString()} โฟลเดอร์ (ข้าม ${r.skipped.toLocaleString()} ที่ไม่เปลี่ยน)`, { ms: 7000 });
     return r;
   } catch (e) {
     toast('สแกนไม่สำเร็จ: ' + e.message, { err: true, ms: 7000 });
@@ -963,7 +969,7 @@ function wirePlaylists() {
 /* ---------------- SoundFonts (default / Google Drive / this device) ---------------- */
 let sfSel = LS.get('sfSel', LS.get('sf', '') === 'custom' ? 'custom' : 'default');
 let sfLoaded = null, remoteSf = null, sfBusy = null;
-const driveSoundfonts = () => (LS.get('lib', null) || {}).soundfonts || [];
+const driveSoundfonts = () => LS.get('sfList', []) || [];
 function sfLabel(sel) {
   if (sel === 'default') return 'มาตรฐาน – GeneralUser GS (32 MB)';
   if (sel === 'custom') return 'ไฟล์ที่เลือกเองในเครื่องนี้';
@@ -1274,11 +1280,11 @@ async function init() {
   startRoom();
   const url = LS.get('url', '') || DEFAULT_URL, pin = LS.get('pin', '');
   if (url && pin) {
-    connect(url, pin).then(loadLibrary).catch((e) => {
+    connect(url, pin).then(loadLibrary).catch(async (e) => {
       // offline? still allow cached library
-      const lib = LS.get('lib', null);
+      const lib = await getLibCache();
       be = new Backend(url, pin);
-      if (lib) { library = lib.songs.map(indexSong); applyFilter(); $('scanStatus').innerHTML = '<span class="offline">ติดต่อ Drive ไม่ได้ – ' + e.message + '</span>'; }
+      if (lib) { library = sortLibrary(lib.songs.map(indexSong)); applyFilter(); $('scanStatus').innerHTML = '<span class="offline">ติดต่อ Drive ไม่ได้ – ' + e.message + '</span>'; }
       else showConnect(e.message);
     });
   } else showConnect();
@@ -1402,7 +1408,7 @@ function wire() {
     if (!pin) { $('cErr').textContent = 'กรุณาใส่ PIN'; return; }
     if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url) && !LS.get('devAllowAnyUrl', false)) { $('cErr').textContent = 'URL ต้องขึ้นต้นด้วย https://script.google.com/'; return; }
     $('btnConnect').disabled = true; $('cErr').textContent = 'กำลังเชื่อมต่อ…';
-    try { await connect(url, pin); $('connect').hidden = true; LS.set('lib', null); await loadLibrary(); }
+    try { await connect(url, pin); $('connect').hidden = true; await setLibCache(null); await loadLibrary(); }
     catch (e) { $('cErr').textContent = e.message; }
     finally { $('btnConnect').disabled = false; }
   };

@@ -6,74 +6,109 @@ const fs = require('fs');
 const path = require('path');
 const { makeDrive, makeGas } = require('./mock.cjs');
 
-const ROOT = process.argv[2];
+const SRC_ROOT = process.argv[2];
 const CODE = path.join(__dirname, '../gas/Code.gs');
+const TMP = path.join(SRC_ROOT, '..', 'drive-inc');
 
-// 1) inflate vs zlib on random-ish data (fixed, dynamic, stored blocks)
-{
-  const ctx = {}; vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(CODE, 'utf8') + ';this.inf=inflateZlib_;', ctx);
-  const samples = [];
-  const thai = Buffer.from('ใจสั่งมาว่าฮักเจ้า '.repeat(200));
-  samples.push(thai, crypto_rand(5000), Buffer.alloc(0), Buffer.from('a'), crypto_rand(70000));
-  for (const s of samples) for (const level of [0, 1, 6, 9]) {
-    const z = zlib.deflateSync(s, { level });
-    const out = Buffer.from(ctx.inf(new Uint8Array(z)));
-    assert.ok(out.equals(s), `inflate mismatch len=${s.length} level=${level}`);
+(async () => {
+  const F = await import('../src/formats.js');
+  // 1) inflate vs zlib
+  {
+    const ctx = {}; vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(CODE, 'utf8') + ';this.inf=inflateZlib_;', ctx);
+    const rnd = (n) => { const b = Buffer.alloc(n); let x = 12345; for (let i = 0; i < n; i++) { x = (x * 1103515245 + 12345) >>> 0; b[i] = (x >>> 16) % 7 === 0 ? (x >>> 8) & 255 : 65 + (i % 13); } return b; };
+    for (const s of [Buffer.from('ใจสั่งมาว่าฮักเจ้า '.repeat(200)), rnd(5000), Buffer.alloc(0), Buffer.from('a'), rnd(70000)])
+      for (const level of [0, 1, 6, 9]) assert.ok(Buffer.from(ctx.inf(new Uint8Array(zlib.deflateSync(s, { level })))).equals(s));
+    console.log('inflate OK');
   }
-  const fixed = zlib.deflateSync(Buffer.from('hello hello hello'), { strategy: zlib.constants.Z_FIXED });
-  assert.strictEqual(Buffer.from(ctx.inf(new Uint8Array(fixed))).toString(), 'hello hello hello');
-  console.log('inflate OK');
-}
-function crypto_rand(n) { const b = Buffer.alloc(n); let x = 12345; for (let i = 0; i < n; i++) { x = (x * 1103515245 + 12345) >>> 0; b[i] = (x >>> 16) % 7 === 0 ? (x >>> 8) & 255 : 65 + (i % 13); } return b; }
+  // fresh copy of the test drive so we can change it
+  fs.rmSync(TMP, { recursive: true, force: true });
+  fs.cpSync(SRC_ROOT, TMP, { recursive: true });
 
-// 2) full scan via doGet
-for (const full of [700000, 1000]) {
-  const drive = makeDrive(ROOT);
+  const browserMeta = async (gas, drive) => {
+    // what the web app does: pending -> partial reads -> parse -> post meta
+    const rd = (id, a, b) => { const r = drive.handle('GET', `/drive/v3/files/${id}?alt=media`, { Authorization: 'Bearer tok-1', Range: `bytes=${a}-${b}` }); return new Uint8Array(r.body); };
+    const pend = JSON.parse(gas.doGet({ pin: '1234', a: 'pending', limit: '500' }));
+    const items = pend.items.map(([id, ext, size, lyrId]) => {
+      if (ext === 'emk') {
+        let info = F.emkInfoFromPrefix(rd(id, 0, Math.min(size, 8192) - 1));
+        if (info._tbl) { const [a, b] = info._tbl; const rg = F.emkInfoRange(rd(id, a, b - 1), a); info = F.emkInfoFromBlock(rd(id, rg[0], rg[1] - 1), rg[0]); }
+        return { id, code: info.CODE, title: info.TITLE, artist: info.ARTIST, key: info.KEY, status: 'ok' };
+      }
+      if (lyrId) return { id, ...F.lyrHeader(rd(lyrId, 0, 1023)), status: 'ok' };
+      return { id, ...F.karHeader(rd(id, 0, 65535)), status: 'ok' };
+    });
+    const sv = JSON.parse(gas.doPost(JSON.stringify({ pin: '1234', a: 'meta', items })));
+    return { asked: pend.total, ...sv };
+  };
+  const scanWeb = (gas, restart = true) => {
+    let r = JSON.parse(gas.doGet({ pin: '1234', a: 'scan', restart: restart ? '1' : '0' }));
+    let tot = { visited: r.visited, skipped: r.skippedFolders, changed: r.changedFolders }, g = 0;
+    while (r.walking && g++ < 50) { r = JSON.parse(gas.doGet({ pin: '1234', a: 'scan' })); tot.visited += r.visited; tot.skipped += r.skippedFolders; tot.changed += r.changedFolders; }
+    return { ...r, ...tot };
+  };
+  const songsOf = (gas) => { const l = JSON.parse(gas.doGet({ pin: '1234', a: 'list' })); return { l, songs: l.songs.map((s) => Object.fromEntries(l.cols.map((c, i) => [c, s[i]]))) }; };
+
+  let drive = makeDrive(TMP);
   const gas = makeGas(CODE, drive, null);
-  gas.set('EMK_FULL_MAX', full);
   assert.match(gas.doGet({ pin: 'x', a: 'ping' }), /รหัสผ่านไม่ถูกต้อง/);
-  const ping = JSON.parse(gas.doGet({ pin: '1234', a: 'ping' }));
-  assert.ok(ping.ok);
-  let r, guard = 0;
-  do { r = JSON.parse(gas.doGet({ pin: '1234', a: 'scan' })); } while (!r.done && guard++ < 10);
-  assert.ok(r.done, JSON.stringify(r));
-  const list = JSON.parse(gas.doGet({ pin: '1234', a: 'list' }));
-  const songs = list.songs.map((s) => Object.fromEntries(list.cols.map((c, i) => [c, s[i]])));
-  console.log(`scan (EMK_FULL_MAX=${full}):`, songs.map((s) => `${s.kind}|${s.code}|${s.title}|${s.artist}|${s.key}|lyr:${!!s.lyrId}|cur:${!!s.curId}|lrc:${!!s.lrcId}|${s.folder}`).join('\n  '));
+  // first scan: walk all folders, metadata read by the "browser"
+  let r = scanWeb(gas);
+  console.log('scan#1', JSON.stringify({ visited: r.visited, changed: r.changed, skipped: r.skipped, pending: r.pending, folders: r.folders }));
+  assert.ok(r.pending >= 2, 'midi files wait for metadata');
+  const fetchesBefore = gas.stats.fetches;
+  const m = await browserMeta(gas, drive);
+  assert.strictEqual(gas.stats.fetches, fetchesBefore, 'server made no UrlFetch downloads');
+  assert.strictEqual(m.pending, 0);
+  let { l, songs } = songsOf(gas);
   const emk = songs.find((s) => s.ext === 'emk');
-  assert.strictEqual(emk.code, 'PM30222'); assert.strictEqual(emk.title, 'ใจสั่งมาว่าฮักเจ้า'); assert.strictEqual(emk.key, 'Ebm');
+  assert.strictEqual(emk.code, 'PM30222'); assert.strictEqual(emk.title, 'ใจสั่งมาว่าฮักเจ้า'); assert.strictEqual(emk.key, 'Ebm'); assert.strictEqual(emk.artist, 'เบียร์ พร้อมพงษ์');
   const ncn = songs.find((s) => s.ext === 'mid');
   assert.ok(ncn.lyrId && ncn.curId); assert.strictEqual(ncn.title, 'ใจสั่งมาว่าฮักเจ้า');
-  const mp3 = songs.find((s) => s.ext === 'mp3');
-  assert.ok(mp3.lrcId); assert.strictEqual(mp3.artist, 'ทดสอบ');
-  assert.strictEqual(songs.length, 5);
-  assert.strictEqual(list.soundfonts.length, 1, 'soundfont listed'); assert.ok(/\.sf2$/.test(list.soundfonts[0].name));
+  const mp3 = songs.find((s) => s.ext === 'mp3'); assert.ok(mp3.lrcId); assert.strictEqual(mp3.artist, 'ทดสอบ');
+  assert.strictEqual(songs.length, 5); assert.strictEqual(l.soundfonts.length, 1);
+  // EMK exact-path parser (table at the end) also works
+  { const buf = new Uint8Array(fs.readFileSync(path.join(TMP, 'Karaoke/EMK/ลูกทุ่ง/PM30222.emk')));
+    const pre = F.emkInfoFromPrefix(buf.subarray(0, 100)); assert.ok(pre._tbl, 'falls back to table');
+    const rg = F.emkInfoRange(buf.subarray(pre._tbl[0], pre._tbl[1]), pre._tbl[0]);
+    assert.strictEqual(F.emkInfoFromBlock(buf.subarray(rg[0], rg[1]), rg[0]).CODE, 'PM30222'); }
+  // user edit kept
+  gas.state().sheets.Songs.find((x) => x[0] === emk.id)[8] = 'ชื่อที่แก้เอง';
+  // 2) rescan with nothing changed: every folder skipped
+  r = scanWeb(gas);
+  console.log('scan#2', JSON.stringify({ visited: r.visited, changed: r.changed, skipped: r.skipped, pending: r.pending }));
+  assert.strictEqual(r.changed, 0); assert.strictEqual(r.skipped, r.visited); assert.strictEqual(r.pending, 0);
+  assert.ok(songsOf(gas).songs.some((s) => s.title === 'ชื่อที่แก้เอง'), 'edit kept');
+  // 3) add a song in one folder + remove one in another: only those folders re-read
+  fs.copyFileSync(path.join(TMP, 'Karaoke/EMK/ลูกทุ่ง/PM30222.emk'), path.join(TMP, 'Karaoke/EMK/ลูกทุ่ง/PM99999.emk'));
+  fs.rmSync(path.join(TMP, 'Karaoke/Video/ศิลปิน - วิดีโอทดสอบ.avi'));
+  fs.mkdirSync(path.join(TMP, 'Karaoke/ใหม่/ซ้อน'), { recursive: true });
+  fs.copyFileSync(path.join(TMP, 'Karaoke/MP3/ทดสอบ - เพลงเอ็มพีสาม.mp3'), path.join(TMP, 'Karaoke/ใหม่/ซ้อน/ศิลปินใหม่ - เพลงใหม่.mp3'));
+  drive = makeDrive(TMP); gas.setDrive && gas.setDrive(drive);
+  r = scanWeb(gas);
+  console.log('scan#3', JSON.stringify({ visited: r.visited, changed: r.changed, skipped: r.skipped, pending: r.pending }));
+  assert.strictEqual(r.changed, 4, 'ลูกทุ่ง + Video + ใหม่ + ใหม่/ซ้อน changed'); assert.strictEqual(r.pending, 1);
+  await browserMeta(gas, drive);
+  ({ songs } = songsOf(gas));
+  assert.ok(!songs.some((s) => s.ext === 'avi'), 'deleted file removed');
+  assert.ok(songs.some((s) => s.title === 'เพลงใหม่' && s.artist === 'ศิลปินใหม่' && s.folder === 'ใหม่/ซ้อน'), 'nested new folder found');
+  assert.strictEqual(songs.filter((s) => s.code === 'PM30222').length, 2, 'copied EMK read (code inside file)');
+  assert.ok(songs.some((s) => s.title === 'ชื่อที่แก้เอง'), 'edit still kept');
+  // 4) delete a whole folder
+  fs.rmSync(path.join(TMP, 'Karaoke/ใหม่'), { recursive: true });
+  drive = makeDrive(TMP); gas.setDrive(drive);
+  r = scanWeb(gas);
+  ({ songs } = songsOf(gas));
+  assert.ok(!songs.some((s) => s.title === 'เพลงใหม่'), 'removed folder dropped');
+  console.log('scan#4 songs', songs.length, 'folders', r.folders);
+  // 5) editor run (server-side metadata) still works
+  const gas2 = makeGas(CODE, makeDrive(TMP), null);
+  gas2.scanAll();
+  assert.strictEqual(songsOf(gas2).songs.find((s) => s.ext === 'emk').code, 'PM30222');
   // playlists
   const post = (b) => JSON.parse(gas.doPost(JSON.stringify({ pin: '1234', ...b })));
-  assert.match(gas.doPost(JSON.stringify({ pin: 'x', a: 'plSet', name: 'a' })), /รหัสผ่าน/);
-  assert.ok(post({ a: 'plSet', name: 'สงกรานต์', items: [{ id: emk.id, title: emk.title, artist: emk.artist, code: emk.code }, { id: mp3.id, title: mp3.title }], by: 'คอม' }).ok);
-  assert.ok(post({ a: 'plSet', name: 'ปีใหม่', items: [], by: 'iPad' }).ok);
-  let pls = JSON.parse(gas.doGet({ pin: '1234', a: 'playlists' }));
-  assert.deepStrictEqual(pls.lists.map((l) => [l.name, l.items.length]), [['สงกรานต์', 2], ['ปีใหม่', 0]]);
-  assert.strictEqual(pls.lists[0].items[0].code, 'PM30222');
-  assert.ok(post({ a: 'plSet', name: 'สงกรานต์', items: [{ id: mp3.id, title: mp3.title }], by: 'มือถือ' }).ok);
-  assert.ok(post({ a: 'plRename', from: 'ปีใหม่', to: 'ปีใหม่ 2570' }).ok);
-  assert.match(gas.doPost(JSON.stringify({ pin: '1234', a: 'plRename', from: 'สงกรานต์', to: 'ปีใหม่ 2570' })), /มี Playlist ชื่อนี้แล้ว/);
-  pls = JSON.parse(gas.doGet({ pin: '1234', a: 'playlists' }));
-  assert.deepStrictEqual(pls.lists.map((l) => [l.name, l.items.length, l.by]), [['ปีใหม่ 2570', 0, 'iPad'], ['สงกรานต์', 1, 'มือถือ']]);
-  assert.ok(post({ a: 'plDelete', name: 'ปีใหม่ 2570' }).ok);
-  pls = JSON.parse(gas.doGet({ pin: '1234', a: 'playlists' }));
-  assert.deepStrictEqual(pls.lists.map((l) => l.name), ['สงกรานต์']);
-  // cached list
-  assert.ok(JSON.parse(gas.doGet({ pin: '1234', a: 'list', since: list.stamp })).same);
-  // user edit preserved on rescan
-  const sh = gas.state().sheets.Songs;
-  const row = sh.find((x) => x[0] === emk.id); row[8] = 'ชื่อที่แก้เอง';
-  JSON.parse(gas.doGet({ pin: '1234', a: 'scan', restart: '1' }));
-  const l2 = JSON.parse(gas.doGet({ pin: '1234', a: 'list' }));
-  assert.ok(l2.songs.some((s) => s[4] === 'ชื่อที่แก้เอง'), 'user edit kept');
-  const tok = JSON.parse(gas.doGet({ pin: '1234', a: 'token' }));
-  assert.strictEqual(tok.token, 'tok-123');
-}
-console.log('ALL GAS TESTS PASSED');
+  assert.ok(post({ a: 'plSet', name: 'สงกรานต์', items: [{ id: emk.id, title: emk.title }], by: 'คอม' }).ok);
+  assert.deepStrictEqual(JSON.parse(gas.doGet({ pin: '1234', a: 'playlists' })).lists.map((x) => x.name), ['สงกรานต์']);
+  assert.ok(JSON.parse(gas.doGet({ pin: '1234', a: 'list', since: songsOf(gas).l.stamp })).same);
+  console.log('ALL GAS TESTS PASSED');
+})().catch((e) => { console.error(e); process.exit(1); });

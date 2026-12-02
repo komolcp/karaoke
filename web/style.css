@@ -413,3 +413,49 @@ body { grid-template-rows: 64px 1fr auto; }
   .kp-btns { grid-template-columns: repeat(4, 1fr); } .kp-btn { min-height: 52px; font-size: 12px; }
   .mixrow { grid-template-columns: 28px 1fr 36px 36px 70px; } .mixrow .mv { display: none; }
 }
+
+/* ===== compact control panel (v2.4) ===== */
+.kpanel { margin: 0 6px 6px; padding: 3px 6px 5px; border-width: 2px; border-radius: 10px; }
+.kp-top { padding: 1px 10px; font-size: 13px; gap: 14px; }
+.kp-clock { font-size: 14px; }
+.kp-body { margin-top: 4px; gap: 6px; grid-template-columns: 190px minmax(300px, 1.3fr) minmax(260px, 1fr) 270px; }
+.kp-body > div { padding: 4px; border-width: 1px; border-radius: 6px; }
+.kp-btns { gap: 4px; }
+.kp-btn { min-height: 40px; flex-direction: row; gap: 6px; font-size: 12px; }
+.kp-btn .ic { font-size: 15px; }
+.kp-btn .led { top: 4px; right: 5px; width: 6px; height: 6px; }
+.kp-now { gap: 2px; }
+.kp-np { display: flex; align-items: baseline; gap: 10px; padding: 0 4px; }
+.kp-title { font-size: 16px; flex: none; max-width: 55%; }
+.kp-line { flex: 1; gap: 8px; }
+.kp-artist { font-size: 13px; }
+.kp-marquee { font-size: 12px; }
+.kp-time { font-size: 12px; gap: 8px; }
+.kpanel .transport { gap: 4px; }
+.kpanel .transport button, .kpanel .transport button.big { height: 28px; font-size: 13px; }
+.kp-h { font-size: 11px; }
+.meters { height: 46px; gap: 2px; margin-top: 2px; }
+.meter { gap: 1px; } .meter span { font-size: 9px; line-height: 1; }
+.meter .well { background: repeating-linear-gradient(0deg, #1d1d22 0 3px, #0a0a0c 3px 4px); }
+.meter .lvl { background: repeating-linear-gradient(0deg, var(--kp-green) 0 3px, transparent 3px 4px); }
+.kp-row { margin-top: 3px; gap: 4px; }
+.kp-row button { padding: 3px 4px; font-size: 12px; }
+.kp-right { gap: 4px; grid-template-columns: 1fr 1fr 1fr; }
+.kp-step { padding: 2px; gap: 0; }
+.kp-step label, .kp-master label { font-size: 10px; }
+.kp-step output { font-size: 20px; }
+.kp-step small { font-size: 10px; min-height: 0; }
+.kp-step .pm button { padding: 1px 0; font-size: 14px; }
+.knob { width: 50px; height: 50px; box-shadow: 0 0 0 3px #050506, 0 0 0 4px #26262d; }
+.knob::before { inset: -6px; }
+.kp-master output { font-size: 14px; }
+@media (max-width: 1500px) { .kp-body { grid-template-columns: 170px 1.3fr 1fr 250px; } .knob { width: 46px; height: 46px; } .kp-step output { font-size: 18px; } }
+@media (max-width: 1220px) { .kp-body { grid-template-columns: 1fr 1fr; } .kp-btns { grid-template-columns: repeat(4, 1fr); } .kp-btn { min-height: 34px; } }
+@media (max-width: 900px) {
+  .kp-np { display: none; }
+  .kpanel .transport button, .kpanel .transport button.big { height: 36px; }
+  .meters { height: 56px; }
+  .knob { width: 54px; height: 54px; }
+  .kp-btn { min-height: 40px; }
+}
+.kp-btn span:not(.ic) { white-space: nowrap; }
