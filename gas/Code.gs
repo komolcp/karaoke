@@ -287,11 +287,6 @@ function writeDirty_(sh, rows, dirty, width, oldCount) {
     if (oldCount > rows.length) sh.getRange(2 + rows.length, 1, oldCount - rows.length, width).clearContent();
     return;
   }
-  if (false) {
-    if (rows.length) sh.getRange(2, 1, rows.length, width).setValues(rows);
-    sh.getRange(2 + rows.length, 1, oldCount - rows.length, width).clearContent();
-    return;
-  }
   const runs = [];
   for (const i of idx) { const r = runs[runs.length - 1]; if (r && i === r[1] + 1) r[1] = i; else runs.push([i, i]); }
   if (runs.length > 150) { sh.getRange(2, 1, rows.length, width).setValues(rows); return; }
@@ -320,7 +315,7 @@ function scanStep_(budgetMs, restart, serverMeta) {
     let changedFolders = 0, skippedFolders = 0, visited = 0;
     if (phase === 'walk') {
       const byId = {}, byParent = {};
-      rows.forEach((r, i) => { if (r[C.id]) { byId[r[C.id]] = i; (byParent[r[C.parentId]] ||= []).push(i); } });
+      rows.forEach((r, i) => { if (r[C.id]) { byId[r[C.id]] = i; (byParent[r[C.parentId]] = byParent[r[C.parentId]] || []).push(i); } });
       const fIdx = {}; folders.forEach((f, i) => (fIdx[f[0]] = i));
       const auxCache = {};
       const auxList = (fid) => auxCache[fid] || (auxCache[fid] = listChildren_(fid));
