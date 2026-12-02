@@ -52,7 +52,7 @@ export function parseMidi(b) {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const ppq = dv.getUint16(12), ntr = dv.getUint16(10);
   let p = 8 + dv.getUint32(4);
-  const tempos = [], texts = [], noteTicksByChannel = {};
+  const tempos = [], texts = [], noteTicksByChannel = {}, noteVel = {}, sigs = [], programs = {};
   let lastTick = 0;
   for (let t = 0; t < ntr && p < b.length; t++) {
     if (latin(b, p, 4) !== 'MTrk') break;
@@ -68,11 +68,13 @@ export function parseMidi(b) {
         const data = b.subarray(q, q + l); q += l;
         if (type === 0x51) tempos.push({ tick, us: (data[0] << 16) | (data[1] << 8) | data[2] });
         else if (type === 0x01 || type === 0x05) texts.push({ tick, type, data });
+        else if (type === 0x58 && l >= 2) sigs.push({ tick, num: data[0] || 4, den: Math.pow(2, data[1] || 2) });
         else if (type === 0x2f) break;
       } else if (s === 0xf0 || s === 0xf7) { let l; [l, q] = readVLQ(b, q); q += l; }
       else {
         const hi = s & 0xf0;
-        if (hi === 0x90 && b[q + 1] > 0) (noteTicksByChannel[s & 15] ||= []).push(tick);
+        if (hi === 0x90 && b[q + 1] > 0) { (noteTicksByChannel[s & 15] ||= []).push(tick); (noteVel[s & 15] ||= []).push(b[q + 1]); }
+        else if (hi === 0xc0 && programs[s & 15] === undefined) programs[s & 15] = b[q];
         q += hi === 0xc0 || hi === 0xd0 ? 1 : 2;
       }
     }
@@ -92,7 +94,35 @@ export function parseMidi(b) {
     const T = tempos[lo];
     return T.sec + ((tk - T.tick) * T.us) / 1e6 / ppq;
   };
-  return { ppq, texts, tickToSec, duration: tickToSec(lastTick), noteTicksByChannel };
+  const secToTick = (sc) => {
+    let lo = 0, hi = tempos.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (tempos[m].sec <= sc) lo = m; else hi = m - 1; }
+    const T = tempos[lo];
+    return T.tick + ((sc - T.sec) * 1e6 * ppq) / T.us;
+  };
+  const tempoAt = (sc) => { const tk = secToTick(sc); let T = tempos[0]; for (const x of tempos) { if (x.tick <= tk) T = x; else break; } return 60e6 / T.us; };
+  sigs.sort((a, z) => a.tick - z.tick);
+  if (!sigs.length || sigs[0].tick > 0) sigs.unshift({ tick: 0, num: 4, den: 4 });
+  // bar numbers at each signature change
+  let bar = 1;
+  for (let i = 0; i < sigs.length; i++) {
+    if (i > 0) { const pr = sigs[i - 1]; const tpb = (ppq * 4) / pr.den; bar += Math.round((sigs[i].tick - pr.tick) / (tpb * pr.num)); }
+    sigs[i].bar = bar;
+  }
+  const barBeatAt = (sc) => {
+    const tk = Math.max(0, secToTick(sc));
+    let S = sigs[0]; for (const x of sigs) { if (x.tick <= tk) S = x; else break; }
+    const tpb = (ppq * 4) / S.den;
+    const beats = Math.floor((tk - S.tick) / tpb);
+    return { bar: S.bar + Math.floor(beats / S.num), beat: (beats % S.num) + 1, num: S.num };
+  };
+  // per-channel note-on times (seconds) for the level meters
+  const notes = {};
+  for (const [ch, ticks] of Object.entries(noteTicksByChannel)) {
+    const order = ticks.map((t, i) => i).sort((a, z) => ticks[a] - ticks[z]);
+    notes[ch] = { t: Float64Array.from(order, (i) => tickToSec(ticks[i])), v: Uint8Array.from(order, (i) => noteVel[ch][i]) };
+  }
+  return { ppq, texts, tickToSec, secToTick, tempoAt, barBeatAt, bpm: 60e6 / tempos[0].us, duration: tickToSec(lastTick), noteTicksByChannel, notes, programs };
 }
 
 /* ---------------- lyrics ---------------- */
@@ -224,6 +254,7 @@ export function loadMidiSong(f) {
       key: m.key || info.KEY || lyrics?.header?.key || '',
       code: m.code || info.CODE || '',
       lyrics: lyrics ? lyrics.lines : [], vocalChannel, duration: midi.duration,
+      bpm: midi.bpm, tempoAt: midi.tempoAt, barBeatAt: midi.barBeatAt, notes: midi.notes, programs: midi.programs,
     };
   }
 }

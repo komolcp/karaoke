@@ -6,7 +6,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.2.2';
+const APP_VERSION = '2.3.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -179,6 +179,10 @@ function exec(a, args = {}, from = null) {
     case 'addMany': for (const x of args.songs || []) queue.push(slim({ ...x, uid: null })); renderQueue(); toast(`${from ? from + ' ' : ''}ใส่ ${args.songs.length} เพลงเข้าคิว`, { ms: 2000 }); if (!current && !busy) playNext(); break;
     case 'toFront': { const i = queue.findIndex((x) => x.uid === args.uid); if (i > 0) moveQ(i, 0); break; }
     case 'fx': applyFx(args, true); break;
+    case 'mix': engine.setMix(args.mix); renderMixer(); break;
+    case 'vol': setMaster(args.v, true); break;
+    case 'medley': setMedley(args, true); break;
+    case 'jump': if (engine.kind) engine.time = Math.max(0, Math.min((engine.duration || 0) - 1, engine.time + args.d)); break;
     case 'sf': selectSoundfont(args.sel, { remote: !!from }); break;
     case 'remove': { const i = queue.findIndex((x) => x.uid === args.uid); if (i >= 0) { queue.splice(i, 1); renderQueue(); } break; }
     case 'move': { const i = queue.findIndex((x) => x.uid === args.uid); if (i >= 0) moveQ(i, args.to); break; }
@@ -247,12 +251,12 @@ function prefetchNext() {
 }
 
 /* ---------------- playback ---------------- */
-let playToken = 0, busy = false, mediaUrl = null, failStreak = 0;
+let playToken = 0, busy = false, mediaUrl = null, failStreak = 0, songStartPos = 0, xfInfo = null, xfTried = null, xfStarting = false;
 async function playNext() {
   if (engine.recording) await finishRecording();
   const s = queue.shift(); renderQueue();
   if (!s) { stopAll(); return; }
-  await playSong(s);
+  await playSong(s, { shortStart: medley.mode === 'short' });
 }
 async function loadSongData(s, prog) {
   if (!be) throw new Error('ยังไม่ได้เชื่อมต่อคลังเพลง');
@@ -268,41 +272,53 @@ async function loadSongData(s, prog) {
     return song;
   }
   const [bytes, lrc] = await Promise.all([be.file(s.id, s.modified, prog), s.lrcId ? be.file(s.lrcId, s.modified).catch(() => null) : null]);
-  if (mediaUrl) URL.revokeObjectURL(mediaUrl);
+  if (mediaUrl) { const old = mediaUrl; setTimeout(() => URL.revokeObjectURL(old), 30000); } // the old deck may still be fading out
   mediaUrl = URL.createObjectURL(new Blob([bytes], { type: MIME[s.ext] || '' }));
   return { kind: s.kind, id: s.id, title: s.title, artist: s.artist, code: s.code, key: s.key, url: mediaUrl, lyrics: lrc ? parseLrc(lrc) : [] };
 }
-/** opts: {startAt, paused, key, rate} (used when this device takes over as Master mid-song) */
+/** opts: {startAt, paused, key, rate} (taking over as Master mid-song), {crossfade: sec, shortStart} (medley) */
 async function playSong(s, opts = {}) {
   const token = ++playToken;
   busy = true;
-  engine.cancel(); stopFollow(); current = null; stage.setSong(null);
-  loadingMsg = 'กำลังโหลด… ' + s.title;
-  updateNowPlaying(s);
+  const xf = opts.crossfade && engine.kind ? opts.crossfade : 0;
+  if (!xf) { engine.cancel(); stopFollow(); current = null; stage.setSong(null); loadingMsg = 'กำลังโหลด… ' + s.title; updateNowPlaying(s); }
   try {
     await engineReady;
     if (token !== playToken) return;
-    const prog = (got, total) => { if (token === playToken) loadingMsg = total ? `กำลังโหลดจาก Drive… ${Math.round((got / total) * 100)}%` : `กำลังโหลดจาก Drive… ${fmtMB(got)}`; };
-    engine.key = opts.key || 0; engine.rate = opts.rate || 1; updateKeyRate();
-    engine.setMusicVol(settings.musicVol);
+    const prog = (got, total) => { if (token === playToken && !xf) loadingMsg = total ? `กำลังโหลดจาก Drive… ${Math.round((got / total) * 100)}%` : `กำลังโหลดจาก Drive… ${fmtMB(got)}`; };
     const song = await loadSongData(s, prog);
     if (token !== playToken) return;
-    if (song.kind === 'midi') {
-      stage.setSong(song, null);
-      await engine.playMidi(song);
-      current = { ...s, ...song };
-    } else {
-      stage.setSong(song, $('media'));
-      $('media').muted = false;
-      try { await engine.playMedia(song.url, s.kind); }
-      catch (err) {
-        if (err.message === 'superseded') throw err;
-        if (err.name === 'NotAllowedError') { engine.kind = s.kind; showAudioGate(); }
-        else throw new Error(s.kind === 'video' ? 'เครื่องนี้เล่นวิดีโอไฟล์นี้ไม่ได้ ลองแปลงเป็น MP4 (H.264)' : 'เครื่องนี้เล่นไฟล์เสียงนี้ไม่ได้');
-      }
-      current = { ...s, ...song };
+    const startAt = opts.startAt != null ? opts.startAt : (opts.shortStart ? shortStartOf(song) : 0);
+    const prevMix = engine.mix;
+    engine.resetMix();
+    engine.key = opts.key || 0; engine.rate = opts.rate || 1; updateKeyRate();
+    engine.setMusicVol(settings.musicVol);
+    let faded = false;
+    if (xf) {
+      xfInfo = { from: current ? current.title : '', to: s.title, until: performance.now() + xf * 1000 };
+      try { faded = await engine.crossfade(song.kind === 'midi' ? { kind: 'midi', song } : { kind: song.kind, url: song.url }, xf, startAt); }
+      catch (e) { if (e.message === 'superseded') throw e; faded = false; }
+      if (!faded) { await engine.fadeOut(Math.min(3, xf)); if (token !== playToken) return; engine.cancel(); }
+      if (token !== playToken) return;
     }
-    if (opts.startAt) engine.time = opts.startAt;
+    if (!faded) {
+      if (song.kind === 'midi') await engine.playMidi(song);
+      else {
+        try { await engine.playMedia(song.url, s.kind); }
+        catch (err) {
+          if (err.message === 'superseded') throw err;
+          if (err.name === 'NotAllowedError') { engine.kind = s.kind; showAudioGate(); }
+          else throw new Error(s.kind === 'video' ? 'เครื่องนี้เล่นวิดีโอไฟล์นี้ไม่ได้ ลองแปลงเป็น MP4 (H.264)' : 'เครื่องนี้เล่นไฟล์เสียงนี้ไม่ได้');
+        }
+      }
+      if (startAt) engine.time = startAt;
+    }
+    if (opts.mix) engine.setMix(opts.mix); else if (opts.keepMix) engine.setMix(prevMix);
+    stopFollow();
+    stage.setSong(song, song.kind === 'midi' ? null : engine.media);
+    current = { ...s, ...song };
+    songStartPos = startAt || 0; xfTried = null;
+    updateKeyRate();
     if (opts.paused && !engine.paused) engine.togglePause();
     if (opts.key) engine.setKey(opts.key);
     if (opts.rate && opts.rate !== 1) engine.setRate(opts.rate);
@@ -316,9 +332,10 @@ async function playSong(s, opts = {}) {
     if (token !== playToken || err.message === 'superseded') return;
     console.error(err);
     toast('เล่นไม่ได้: ' + (err.message || err), { err: true, ms: 7000 });
-    current = null;
+    if (!xf) current = null;
     loadingMsg = null; busy = false;
     room && room.stateChanged();
+    if (xf) return; // the old song keeps playing; normal end will continue the queue
     failStreak++;
     // skip a broken file, but never run through the whole queue on repeated errors
     if (be && queue.length && settings.autoNext && failStreak < 3) return playNext();
@@ -329,6 +346,7 @@ async function playSong(s, opts = {}) {
   if (token === playToken) { loadingMsg = null; busy = false; }
   updateNowPlaying(current);
   renderList();
+  renderMixer();
   room && room.stateChanged();
 }
 function stopAll() {
@@ -346,6 +364,9 @@ async function onEnded() {
   else stopAll();
 }
 function updateNowPlaying(s) {
+  $('kpTitle').textContent = s ? s.title : 'ยังไม่ได้เล่นเพลง';
+  $('kpArtist').textContent = s ? s.artist || '' : '';
+  $('kpInfo').textContent = s ? [s.code && 'รหัส ' + s.code, 'ชื่อเพลง: ' + s.title, s.artist && 'ศิลปิน: ' + s.artist, s.key && 'คีย์ ' + s.key, KIND_LABEL[s.kind]].filter(Boolean).join('  •  ') : '';
   $('npTitle').textContent = s ? s.title : 'ยังไม่ได้เล่นเพลง';
   $('npSub').innerHTML = '&nbsp;';
   if (s) $('npSub').textContent = [s.artist, s.code && 'รหัส ' + s.code, s.key && 'คีย์ ' + s.key, KIND_LABEL[s.kind]].filter(Boolean).join(' • ');
@@ -354,7 +375,8 @@ let shownKey = 0, shownRate = 1;
 function updateKeyRate(k = engine.key, r = engine.rate) {
   shownKey = k; shownRate = r;
   $('keyVal').textContent = (k > 0 ? '+' : '') + k;
-  $('rateVal').textContent = Math.round(r * 100) + '%';
+  $('ratePct').textContent = Math.round(r * 100) + '%';
+  $('keyName').textContent = keyName((current && current.key) || '', k) || '\u00a0';
 }
 function changeKey(d) { engine.setKey(engine.key + d); updateKeyRate(); stage.showOsd('คีย์ ' + (engine.key > 0 ? '+' : '') + engine.key); }
 function changeRate(d) { engine.setRate(engine.rate + d); updateKeyRate(); stage.showOsd('ความเร็ว ' + Math.round(engine.rate * 100) + '%'); }
@@ -374,7 +396,8 @@ function snapshot() {
     rate: engine.rate, key: engine.key, melodyOn: settings.melodyOn,
     duration: current ? (current.duration || engine.duration || 0) : 0,
     loading: loadingMsg && busy ? loadingMsg : null,
-    fx: fx, sf: sfSel,
+    fx: fx, sf: sfSel, mix: engine.mix, vol: settings.musicVol, medley,
+    xf: xfInfo && performance.now() < xfInfo.until ? xfInfo : null,
   };
 }
 
@@ -433,10 +456,12 @@ function applySnapshot(snap, { becomeMaster, fresh } = {}) {
     if (fresh || !snap) { queue = LS.get('queue', []); renderQueue(); stopAll(); return; }
     queue = snap.queue || []; renderQueue();
     if (snap.fx) applyFx(snap.fx, true);
+    if (snap.medley) setMedley(snap.medley, true);
+    if (snap.vol != null) setMaster(snap.vol, true);
     if (snap.sf && snap.sf !== sfSel) selectSoundfont(snap.sf, { remote: true });
     if (snap.current) {
       const startAt = snap.playing ? snap.pos + 0.3 * (snap.rate || 1) : snap.pos;
-      playSong(snap.current, { startAt, paused: !snap.playing, key: snap.key, rate: snap.rate });
+      playSong(snap.current, { startAt, paused: !snap.playing, key: snap.key, rate: snap.rate, mix: snap.mix });
     } else stopAll();
     return;
   }
@@ -451,6 +476,10 @@ function applySnapshot(snap, { becomeMaster, fresh } = {}) {
   if (snap.melodyOn !== undefined) $('btnMelody').classList.toggle('on', snap.melodyOn);
   if (snap.fx) { fx = snap.fx; if (!$('eqModal').hidden) renderEq(); }
   if (snap.sf) remoteSf = snap.sf;
+  if (snap.mix) { remoteMix = snap.mix; renderMixer(); }
+  if (snap.vol != null) { remoteVol = snap.vol; drawKnob(snap.vol); }
+  if (snap.medley) { medleyView = snap.medley; renderMedleyBtn(); }
+  remoteXf = snap.xf || null;
   const cur = snap.current;
   if (!cur) { if (follow.uid) { stopFollow(); stage.setSong(null); } current = null; loadingMsg = snap.loading || null; updateNowPlaying(null); return; }
   if (cur.uid !== follow.uid) followSong(cur);
@@ -553,7 +582,7 @@ async function startRoom() {
     onOther: (e) => { if (e === 'pl') loadPlaylists(true); },
     onCmdFailed: () => toast('ส่งคำสั่งถึงเครื่อง Master ไม่สำเร็จ กำลังเชื่อมต่อใหม่… ลองกดอีกครั้ง', { err: true, ms: 5000 }),
   });
-  window.__karaoke = { room, act, snapshot, get queue() { return queue; }, get follow() { return follow; }, get current() { return current; }, log: [] };
+  window.__karaoke = { engine, get medley() { return medley; }, room, act, snapshot, get queue() { return queue; }, get follow() { return follow; }, get current() { return current; }, log: [] };
   renderRoom();
   try { await room.start(); }
   catch (e) { toast('ระบบห้องใช้ไม่ได้ตอนนี้ – ใช้งานเครื่องเดียวได้ตามปกติ (' + e.message + ')', { err: true, ms: 7000 }); }
@@ -648,6 +677,8 @@ function loop() {
       $('tCur').textContent = fmt(t); $('tDur').textContent = fmt(d);
     }
     $('btnPlay').textContent = (copy ? follow.base.playing && follow.uid : engine.kind && !engine.paused) ? '❚❚' : '▶';
+    panelTick(t, copy);
+    if (!copy) medleyCheck(t);
     const raf = tv && !tv.closed ? tv.requestAnimationFrame.bind(tv) : requestAnimationFrame;
     raf(tick);
   };
@@ -665,7 +696,7 @@ function sizePreview() {
 /* ---------------- keyboard ---------------- */
 function onKey(e) {
   const inSearch = document.activeElement === $('q');
-  if (['settings', 'connect', 'songMenu', 'roomModal', 'reqModal', 'qMenu', 'askModal', 'plPick', 'eqModal'].some((id) => !$(id).hidden)) { if (e.key === 'Escape') closeModals(); return; }
+  if (['settings', 'connect', 'songMenu', 'roomModal', 'reqModal', 'qMenu', 'askModal', 'plPick', 'eqModal', 'mixerModal', 'medleyModal'].some((id) => !$(id).hidden)) { if (e.key === 'Escape') closeModals(); return; }
   const k = e.key;
   const fn = { F2: () => act('next'), F4: () => act('key', { d: -1 }), F5: () => act('key', { d: 1 }), F6: () => act('rate', { d: -0.05 }), F7: () => act('rate', { d: 0.05 }), F8: () => act('melody'), F9: () => act('rec'), F10: () => toggleTV(), F11: () => toggleFull() }[k];
   if (fn) { e.preventDefault(); fn(); return; }
@@ -681,7 +712,7 @@ function onKey(e) {
 }
 
 /* ---------------- settings ---------------- */
-function closeModals() { for (const id of ['settings', 'songMenu', 'roomModal', 'qMenu', 'plPick', 'eqModal']) $(id).hidden = true; if (!$('askModal').hidden) $('askCancel').click(); if (be) $('connect').hidden = true; }
+function closeModals() { for (const id of ['settings', 'songMenu', 'roomModal', 'qMenu', 'plPick', 'eqModal', 'mixerModal', 'medleyModal']) $(id).hidden = true; if (!$('askModal').hidden) $('askCancel').click(); if (be) $('connect').hidden = true; }
 async function openSettings() {
   $('selTheme').value = settings.theme; $('chkAutoNext').checked = settings.autoNext; $('chkMonitor').checked = settings.monitorMic;
   renderSfSelect();
@@ -717,8 +748,8 @@ let unlocked = false;
 function unlockMedia() {
   if (engine.ctx) engine.resume();
   if (unlocked) return; unlocked = true;
-  const m = $('media');
-  if (!m.src) { m.src = SILENT; m.play().then(() => { if (!engine.kind) { m.pause(); m.removeAttribute('src'); m.load(); } }).catch(() => { }); }
+  if (engine.decks) engine.unlockMedia(SILENT);
+  else { const m = $('media'); if (!m.src) { m.src = SILENT; m.play().then(() => { if (!engine.kind) { m.pause(); m.removeAttribute('src'); m.load(); } }).catch(() => { }); } }
 }
 
 
@@ -805,6 +836,7 @@ function renderEq() {
   setR('micLow', fx.micLow, db); setR('micMid', fx.micMid, db); setR('micHigh', fx.micHigh, db);
   setR('reverb', Math.round(fx.reverb * 100), (v) => v + '%');
   setR('echo2', Math.round(settings.echo * 100), (v) => v + '%');
+  setR('micVol', Math.round(settings.micVol * 100), (v) => v + '%');
   $('echo2').disabled = isCopy();
 }
 function wireEq() {
@@ -984,6 +1016,248 @@ async function selectSoundfont(sel, { remote = false } = {}) {
   }
 }
 
+
+/* ---------------- control panel: clock, bar/beat, tempo, meters ---------------- */
+const NOTE = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+const NOTE_IDX = { C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3, E: 4, F: 5, 'F#': 6, Gb: 6, G: 7, 'G#': 8, Ab: 8, A: 9, 'A#': 10, Bb: 10, B: 11 };
+function keyName(k, shift) {
+  const m = String(k || '').trim().match(/^([A-G](?:#|b)?)(.*)$/);
+  if (!m || NOTE_IDX[m[1]] == null) return '';
+  return NOTE[(((NOTE_IDX[m[1]] + shift) % 12) + 12) % 12] + m[2];
+}
+const GM_FAMILY = ['เปียโน', 'เครื่องเคาะทำนอง', 'ออร์แกน', 'กีตาร์', 'เบส', 'เครื่องสาย', 'วงเครื่องสาย', 'ทองเหลือง', 'แซก / ปี่', 'ขลุ่ย / แคน', 'ซินธ์ลีด', 'ซินธ์แพด', 'ซินธ์เอฟเฟกต์', 'พื้นเมือง', 'เครื่องกระทบ', 'เสียงประกอบ'];
+function channelName(song, ch) {
+  if (ch === 9) return 'กลอง';
+  const p = song && song.programs ? song.programs[ch] : undefined;
+  return p == null ? '' : GM_FAMILY[Math.floor(p / 8)] + ' #' + (p + 1);
+}
+const meterEls = [];
+const level = new Float32Array(16);
+let meterPtr = new Int32Array(16), meterSong = null, meterT = 0, lastClock = 0;
+function buildMeters() {
+  const box = $('meters'); box.innerHTML = '';
+  for (let i = 0; i < 16; i++) {
+    const m = document.createElement('div');
+    m.className = 'meter'; m.dataset.ch = i;
+    m.innerHTML = `<div class="well"><div class="lvl"></div></div><span>${i + 1}</span>`;
+    box.append(m); meterEls.push({ el: m, lvl: m.firstChild.firstChild });
+  }
+  let tapT = 0, tapCh = -1;
+  box.addEventListener('click', (e) => {
+    const m = e.target.closest('.meter'); if (!m) return;
+    const ch = +m.dataset.ch, now = Date.now();
+    if (tapCh === ch && now - tapT < 350) { clearTimeout(box._t); mixSolo(ch); tapCh = -1; return; }
+    tapCh = ch; tapT = now;
+    box._t = setTimeout(() => mixMute(ch), 360);
+  });
+}
+function activeSong() { return isCopy() ? follow.song : current; }
+function panelTick(t, copy) {
+  if (meterEls.length < 16) return;
+  const now = performance.now();
+  // clock + status once a second-ish
+  if (now - lastClock > 500) {
+    lastClock = now;
+    $('kpClock').textContent = new Date().toLocaleTimeString('th-TH', { hour12: false });
+    renderStatus();
+  }
+  const song = activeSong();
+  const midi = song && song.kind === 'midi' && song.barBeatAt;
+  const d = copy ? (follow.song?.duration || follow.duration || 0) : (engine.duration || current?.duration || 0);
+  $('kpPct').textContent = d ? Math.min(100, Math.round((t / d) * 100)) + '%' : '0%';
+  if (midi) {
+    const bb = song.barBeatAt(t);
+    $('kpBB').textContent = `${bb.bar}:${bb.beat}`;
+    const rate = copy ? shownRate : engine.rate;
+    $('rateVal').textContent = Math.round(song.tempoAt(t) * rate);
+  } else { $('kpBB').textContent = '–'; $('rateVal').textContent = (copy ? shownRate : engine.rate) === 1 ? '–' : Math.round((copy ? shownRate : engine.rate) * 100); }
+  // meters
+  const mix = copy ? (remoteMix || engine.mix) : engine.mix;
+  const anySolo = mix.solo.some(Boolean);
+  let fft = null;
+  if (midi && song.notes) {
+    if (meterSong !== song || t < meterT - 0.05 || t - meterT > 2) {
+      // (re)seek pointers
+      meterSong = song;
+      for (let c = 0; c < 16; c++) { const n = song.notes[c]; let lo = 0; if (n) { let hi = n.t.length; while (lo < hi) { const md = (lo + hi) >> 1; if (n.t[md] < t) lo = md + 1; else hi = md; } } meterPtr[c] = lo; }
+    }
+    for (let c = 0; c < 16; c++) {
+      level[c] *= 0.9;
+      const n = song.notes[c]; if (!n) continue;
+      let p = meterPtr[c];
+      while (p < n.t.length && n.t[p] <= t) { level[c] = Math.max(level[c], 0.35 + (n.v[p] / 127) * 0.65); p++; }
+      meterPtr[c] = p;
+    }
+    meterT = t;
+  } else {
+    meterSong = null;
+    fft = !copy && engine.kind ? engine.bands16() : null;
+    for (let c = 0; c < 16; c++) level[c] = fft ? Math.max(level[c] * 0.85, fft[c]) : level[c] * 0.85;
+  }
+  const playing = copy ? follow.base.playing : engine.kind && !engine.paused;
+  $('meters').classList.toggle('fft', !midi);
+  $('metersTitle').textContent = midi ? 'MIDI · 16 CHANNELS' : 'SPECTRUM';
+  const vocal = midi ? song.vocalChannel : null;
+  for (let c = 0; c < 16; c++) {
+    const muted = midi && (mix.mute[c] || (anySolo && !mix.solo[c]) || (c === vocal && !settings.melodyOn));
+    const v = playing && !muted ? level[c] : level[c] * 0.3;
+    const m = meterEls[c];
+    m.lvl.style.height = Math.round(Math.min(1, v) * 100) + '%';
+    m.el.classList.toggle('muted', !!muted);
+    m.el.classList.toggle('solo', !!(midi && mix.solo[c]));
+    m.el.classList.toggle('vocal', c === vocal);
+  }
+}
+function renderStatus() {
+  const xf = isCopy() ? remoteXf : (xfInfo && performance.now() < xfInfo.until ? xfInfo : null);
+  const md = isCopy() ? medleyView : medley;
+  let text, dot = '';
+  if (xf) { text = `เฟดต่อเพลง ${xf.from || 'A'} → ${xf.to || 'B'}`; dot = 'fade'; }
+  else if (loadingMsg) text = loadingMsg;
+  else {
+    const parts = [];
+    if (md.mode === 'fade') parts.push(`เมดเลย์: เฟดต่อเพลง ${md.fade} วิ`);
+    if (md.mode === 'short') parts.push(`เมดเลย์ท่อนสั้น ${md.short} วิ/เพลง`);
+    if (room) parts.push((room.isCopy ? 'Copy ห้อง ' : 'ห้อง ') + room.roomCode + (room.members.length > 1 ? ` · ${room.members.length} เครื่อง` : ''));
+    if (queue.length) parts.push(`คิว ${queue.length} เพลง`);
+    text = parts.join(' · ') || 'พร้อม';
+    if (room && !room.online) dot = 'off';
+  }
+  $('kpStatus').textContent = text;
+  $('kpDot').className = 'dot ' + dot;
+}
+
+/* ---------------- master volume knob ---------------- */
+let remoteVol = null;
+function drawKnob(v) {
+  const k = $('knob'), deg = -135 + 270 * Math.max(0, Math.min(1, v));
+  k.style.setProperty('--a', deg + 'deg'); k.style.setProperty('--p', 270 * v + 'deg');
+  k.setAttribute('aria-valuenow', Math.round(v * 100));
+  $('masterVal').textContent = Math.round(v * 100) + '%';
+}
+function setMaster(v, local) {
+  v = Math.max(0, Math.min(1, Math.round(v * 100) / 100));
+  if (local) { save('musicVol', v); engine.setMusicVol(isCopy() ? 0 : v); $('musicVol').value = v * 100; drawKnob(v); room && room.stateChanged(); return; }
+  if (isCopy()) { remoteVol = v; drawKnob(v); clearTimeout(setMaster._t); setMaster._t = setTimeout(() => act('vol', { v }), 120); return; }
+  setMaster(v, true);
+}
+function wireKnob() {
+  const k = $('knob');
+  const cur = () => (isCopy() ? (remoteVol ?? settings.musicVol) : settings.musicVol);
+  let y0 = 0, v0 = 0, drag = false;
+  k.addEventListener('pointerdown', (e) => { drag = true; y0 = e.clientY; v0 = cur(); k.setPointerCapture(e.pointerId); e.preventDefault(); });
+  k.addEventListener('pointermove', (e) => { if (drag) setMaster(v0 + (y0 - e.clientY) / 160); });
+  k.addEventListener('pointerup', () => (drag = false));
+  k.addEventListener('pointercancel', () => (drag = false));
+  k.addEventListener('wheel', (e) => { e.preventDefault(); setMaster(cur() + (e.deltaY < 0 ? 0.03 : -0.03)); }, { passive: false });
+  k.addEventListener('dblclick', () => setMaster(0.85));
+  k.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); setMaster(cur() + 0.05); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); setMaster(cur() - 0.05); }
+  });
+  drawKnob(settings.musicVol);
+}
+
+/* ---------------- channel mixer ---------------- */
+let remoteMix = null;
+const curMix = () => (isCopy() ? remoteMix || engine.mix : engine.mix);
+function sendMix(mix) {
+  if (isCopy()) { remoteMix = mix; renderMixer(); act('mix', { mix }); }
+  else { engine.setMix(mix); renderMixer(); room && room.stateChanged(); }
+}
+const cloneMix = (m) => ({ mute: m.mute.slice(), solo: m.solo.slice(), gain: m.gain.slice() });
+function mixMute(ch) { const m = cloneMix(curMix()); m.mute[ch] = !m.mute[ch]; sendMix(m); stage.showOsd(`ช่อง ${ch + 1} ${m.mute[ch] ? 'ปิดเสียง' : 'เปิดเสียง'}`); }
+function mixSolo(ch) { const m = cloneMix(curMix()); const was = m.solo[ch]; m.solo.fill(false); m.solo[ch] = !was; sendMix(m); stage.showOsd(was ? 'เลิกฟังเฉพาะช่อง' : `ฟังเฉพาะช่อง ${ch + 1}`); }
+function renderMixer() {
+  if (!$('mixerModal') || $('mixerModal').hidden) return;
+  const box = $('mixer'), song = activeSong(), m = curMix();
+  const midi = song && song.kind === 'midi';
+  $('mixHint').style.color = midi ? '' : 'var(--gold)';
+  if (!midi) { box.innerHTML = '<p class="hint">MIXER ใช้ได้กับเพลง MIDI / EMK เท่านั้น</p>'; return; }
+  if (!box.querySelector('.mixrow')) {
+    box.innerHTML = '';
+    for (let c = 0; c < 16; c++) {
+      const r = document.createElement('div'); r.className = 'mixrow'; r.dataset.ch = c;
+      r.innerHTML = `<b>${c + 1}</b><span class="nm"></span><button class="m" title="ปิดเสียง">M</button><button class="s" title="ฟังเฉพาะช่องนี้">S</button><input type="range" min="0" max="150" step="5" aria-label="ระดับเสียงช่อง ${c + 1}"><div class="mv"><i></i></div>`;
+      r.querySelector('.m').onclick = () => mixMute(c);
+      r.querySelector('.s').onclick = () => mixSolo(c);
+      r.querySelector('input').oninput = (e) => { const mm = cloneMix(curMix()); mm.gain[c] = +e.target.value / 100; clearTimeout(r._t); r._t = setTimeout(() => sendMix(mm), 80); };
+      box.append(r);
+    }
+  }
+  box.querySelectorAll('.mixrow').forEach((r) => {
+    const c = +r.dataset.ch;
+    const used = c === 9 ? !!(song.notes && song.notes[9]) : !!(song.notes && song.notes[c]);
+    const nm = r.querySelector('.nm');
+    nm.innerHTML = '';
+    nm.append(document.createTextNode(channelName(song, c) || (used ? 'เครื่องดนตรี' : 'ไม่ได้ใช้')));
+    if (c === song.vocalChannel) { const sm = document.createElement('small'); sm.textContent = 'เสียงนำร้อง (เมโลดี้)'; nm.append(sm); }
+    r.classList.toggle('unused', !used);
+    r.querySelector('.m').classList.toggle('on', !!m.mute[c]);
+    r.querySelector('.s').classList.toggle('on', !!m.solo[c]);
+    const inp = r.querySelector('input'); if (document.activeElement !== inp) inp.value = Math.round((m.gain[c] ?? 1) * 100);
+  });
+}
+setInterval(() => {
+  if ($('mixerModal').hidden) return;
+  document.querySelectorAll('.mixrow .mv i').forEach((i, c) => (i.style.width = Math.round(level[c] * 100) + '%'));
+}, 80);
+
+/* ---------------- medley ---------------- */
+let medley = { mode: 'off', fade: 8, short: 75, ...LS.get('medley', {}) };
+let medleyView = medley, remoteXf = null;
+function setMedley(m, local) {
+  const v = { mode: m.mode || 'off', fade: Math.max(3, Math.min(15, +m.fade || 8)), short: Math.max(45, Math.min(150, +m.short || 75)) };
+  if (local || !isCopy()) { medley = v; medleyView = v; LS.set('medley', v); xfTried = null; room && room.stateChanged(); }
+  else { medleyView = v; act('medley', v); }
+  renderMedleyBtn();
+}
+function renderMedleyBtn() {
+  const v = isCopy() ? medleyView : medley;
+  $('btnMedley').classList.toggle('on', v.mode !== 'off');
+  $('medleyLbl').textContent = v.mode === 'fade' ? 'เฟดต่อเพลง' : v.mode === 'short' ? 'เมดเลย์สั้น' : 'เมดเลย์';
+  if (!$('medleyModal').hidden) {
+    document.querySelectorAll('input[name=medMode]').forEach((r) => (r.checked = r.value === v.mode));
+    $('medFade').value = v.fade; $('medFadeV').textContent = v.fade + ' วิ';
+    $('medShort').value = v.short; $('medShortV').textContent = v.short + ' วิ';
+  }
+}
+function shortStartOf(song) {
+  const first = song.lyrics && song.lyrics.length ? song.lyrics[0].start : 0;
+  return Math.max(0, first - 4);
+}
+async function nextReady(s) {
+  if (!be || !s || WEB_UNPLAYABLE.includes(s.ext)) return false;
+  const ids = [s.id, s.lyrId, s.curId].filter(Boolean);
+  for (const id of ids) if (!(await be.isCached(id, s.modified))) return false;
+  return true;
+}
+function medleyCheck(t) {
+  if (medley.mode === 'off' || !engine.kind || engine.paused || busy || xfStarting || engine.fading || !queue.length || !current) return;
+  const d = engine.duration; if (!d || t < 3) return;
+  const left = d - t;
+  let fade = medley.fade, go = false;
+  if (medley.mode === 'fade') go = left <= fade + 0.2;
+  else { go = t - songStartPos >= medley.short || left <= fade + 0.2; }
+  if (!go || left < 1.5) return;
+  const s = queue[0];
+  if (xfTried === s.uid + '@' + current.uid) return; // already found it not ready for this song
+  xfStarting = true;
+  nextReady(s).then(async (ok) => {
+    if (!ok || queue[0] !== s || !engine.kind) { xfTried = s.uid + '@' + current.uid; if (!ok) prefetchNext(); return; }
+    queue.shift(); renderQueue();
+    await playSong(s, { crossfade: Math.min(fade, Math.max(2, left - 0.5)), shortStart: medley.mode === 'short' });
+  }).finally(() => { xfStarting = false; });
+}
+function wireMedley() {
+  $('btnMedley').onclick = () => { $('medleyModal').hidden = false; renderMedleyBtn(); };
+  document.querySelectorAll('input[name=medMode]').forEach((r) => (r.onchange = () => setMedley({ ...(isCopy() ? medleyView : medley), mode: r.value })));
+  $('medFade').oninput = (e) => { $('medFadeV').textContent = e.target.value + ' วิ'; };
+  $('medFade').onchange = (e) => setMedley({ ...(isCopy() ? medleyView : medley), fade: +e.target.value });
+  $('medShort').oninput = (e) => { $('medShortV').textContent = e.target.value + ' วิ'; };
+  $('medShort').onchange = (e) => setMedley({ ...(isCopy() ? medleyView : medley), short: +e.target.value });
+}
+
 /* ---------------- init ---------------- */
 async function init() {
   document.body.dataset.pane = 'lib';
@@ -1102,7 +1376,12 @@ function wire() {
     try { await savePlaylist(pl.name, pl.items.filter((x) => x.id !== menuSong.id)); toast('ลบออกจาก ' + pl.name + ' แล้ว'); }
     catch (e) { toast(e.message, { err: true }); }
   };
-  wirePlaylists(); wireEq();
+  wirePlaylists(); wireEq(); wireKnob(); wireMedley(); buildMeters(); renderMedleyBtn();
+  $('btnSearch').onclick = () => { if (coarse) $('mtabs').querySelector('[data-p=lib]').click(); $('q').focus(); $('q').select(); };
+  $('btnMixer').onclick = () => { $('mixerModal').hidden = false; $('mixer').innerHTML = ''; renderMixer(); };
+  $('mixReset').onclick = () => sendMix({ mute: new Array(16).fill(false), solo: new Array(16).fill(false), gain: new Array(16).fill(1) });
+  $('btnRew').onclick = () => act('jump', { d: -10 });
+  $('btnFwd').onclick = () => act('jump', { d: 10 });
   const seek = $('seek');
   seek.addEventListener('input', () => { seeking = true; const d = isCopy() ? (follow.song?.duration || follow.duration || 0) : engine.duration; $('tCur').textContent = fmt((seek.value / 1000) * d); });
   seek.addEventListener('change', () => {
@@ -1111,11 +1390,10 @@ function wire() {
   });
   const vol = (id, key, fn) => $(id).addEventListener('input', () => { const v = $(id).value / 100; save(key, v); fn(v); });
   vol('musicVol', 'musicVol', (v) => engine.setMusicVol(v));
-  vol('micVol', 'micVol', (v) => engine.setMicVol(v));
+  vol('micVol', 'micVol', (v) => { engine.setMicVol(v); $('micVolV').textContent = Math.round(v * 100) + '%'; });
   vol('echo', 'echo', (v) => engine.setEcho(v));
-  $('micVol').closest('.vol').title = 'ระดับเสียงไมค์';
   $('btnSettings').onclick = openSettings;
-  for (const id of ['settings', 'songMenu', 'roomModal', 'qMenu', 'plPick', 'eqModal']) $(id).addEventListener('click', (e) => { if (e.target.id === id || e.target.dataset.close != null) $(id).hidden = true; });
+  for (const id of ['settings', 'songMenu', 'roomModal', 'qMenu', 'plPick', 'eqModal', 'mixerModal', 'medleyModal']) $(id).addEventListener('click', (e) => { if (e.target.id === id || e.target.dataset.close != null) $(id).hidden = true; });
   $('btnEmptyScan').onclick = () => rescan();
   $('btnRescan').onclick = () => { $('settings').hidden = true; rescan(); };
   $('btnReconnect').onclick = () => { $('settings').hidden = true; showConnect(); };

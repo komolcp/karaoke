@@ -83,27 +83,46 @@
   <button data-p="ctl">🎚<span>ปรับเสียง</span></button>
 </nav>
 
-<footer class="bar" id="bar">
-  <div class="transport">
-    <button id="btnPlay" class="big" title="เล่น / หยุดชั่วคราว (Space)">▶</button>
-    <button id="btnStop" title="หยุด (Esc)">■</button>
-    <button id="btnNext" title="เพลงถัดไป (F2)">⏭</button>
+<footer class="kpanel" id="bar">
+  <div class="kp-top">
+    <span class="kp-brand">KOMOL <b>KARAOKE</b></span>
+    <span class="kp-status"><i class="dot" id="kpDot"></i><span id="kpStatus">พร้อม</span></span>
+    <span class="kp-clock" id="kpClock">--:--:--</span>
+    <span class="kp-bb">BAR / BEAT <b id="kpBB">–</b></span>
   </div>
-  <div class="seek">
-    <span id="tCur">0:00</span>
-    <input id="seek" type="range" min="0" max="1000" value="0">
-    <span id="tDur">0:00</span>
-  </div>
-  <div class="ctl" id="ctl">
-    <div class="stepper" title="คีย์ (F4 ลด / F5 เพิ่ม)"><label>คีย์</label><button id="keyDn">−</button><output id="keyVal">0</output><button id="keyUp">+</button></div>
-    <div class="stepper" title="ความเร็ว (F6 ช้าลง / F7 เร็วขึ้น)"><label>ความเร็ว</label><button id="rateDn">−</button><output id="rateVal">100%</output><button id="rateUp">+</button></div>
-    <button id="btnMelody" class="toggle on" title="เสียงนำร้องของไฟล์ MIDI (F8)">🎵 นำร้อง</button>
-    <div class="vol"><label>ดนตรี</label><input id="musicVol" type="range" min="0" max="100"></div>
-    <button id="btnMic" class="toggle" title="เปิด/ปิดไมโครโฟน">🎤 ไมค์</button>
-    <div class="vol"><label>ไมค์</label><input id="micVol" type="range" min="0" max="150"></div>
-    <div class="vol"><label>เอคโค่</label><input id="echo" type="range" min="0" max="100"></div>
-    <button id="btnEq" title="ปรับแต่งเสียง EQ / ไมค์ / Reverb">🎚 EQ</button>
-    <button id="btnRec" class="rec" title="อัดเสียง (F9)">● อัดเสียง</button>
+  <div class="kp-body">
+    <div class="kp-btns">
+      <button id="btnMic" class="kp-btn" title="เปิด/ปิดไมโครโฟน"><i class="led"></i><span class="ic">🎤</span><span>เปิดไมค์</span></button>
+      <button id="btnSearch" class="kp-btn" title="ค้นหาเพลง (พิมพ์ได้เลย)"><span class="ic">🔍</span><span>ค้นหา</span></button>
+      <button id="btnMedley" class="kp-btn" title="เพลงต่อเนื่อง"><i class="led"></i><span class="ic">🔀</span><span id="medleyLbl">เมดเลย์</span></button>
+      <button id="btnMelody" class="kp-btn on" title="เสียงนำร้องของไฟล์ MIDI (F8)"><i class="led"></i><span class="ic">🎵</span><span>เมโลดี้</span></button>
+    </div>
+    <div class="kp-now">
+      <div class="kp-np">
+        <div class="kp-title" id="kpTitle">ยังไม่ได้เล่นเพลง</div>
+        <div class="kp-line"><span class="kp-artist" id="kpArtist"></span><span class="kp-marquee"><span id="kpInfo"></span></span></div>
+      </div>
+      <div class="kp-time"><span class="kp-t"><span id="tCur">0:00</span> / <span id="tDur">0:00</span></span><span class="kp-pct" id="kpPct">0%</span><input id="seek" type="range" min="0" max="1000" value="0" aria-label="ตำแหน่งเพลง"></div>
+      <div class="transport">
+        <button id="btnRew" title="ย้อน 10 วินาที">⏪</button>
+        <button id="btnStop" title="หยุด (Esc)">■</button>
+        <button id="btnPlay" class="big" title="เล่น / หยุดชั่วคราว (Space)">▶</button>
+        <button id="btnNext" title="เพลงถัดไป (F2)">⏭</button>
+        <button id="btnFwd" title="ข้ามไป 10 วินาที">⏩</button>
+      </div>
+    </div>
+    <div class="kp-midi">
+      <div class="kp-h" id="metersTitle">MIDI · 16 CHANNELS</div>
+      <div class="meters" id="meters" title="แตะ = ปิด/เปิดเสียงช่อง • ดับเบิลแตะ = ฟังเฉพาะช่องนี้"></div>
+      <div class="kp-row"><button id="btnMixer">MIXER</button><button id="btnEq">EQ · ไมค์</button><button id="btnRec" class="rec" title="อัดเสียง (F9)">● อัดเสียง</button></div>
+    </div>
+    <div class="kp-right">
+      <div class="kp-step" title="ความเร็ว (F6 ช้าลง / F7 เร็วขึ้น)"><label>TEMPO</label><output id="rateVal">–</output><small id="ratePct">100%</small><div class="pm"><button id="rateDn">−</button><button id="rateUp">+</button></div></div>
+      <div class="kp-step" title="คีย์ (F4 ลด / F5 เพิ่ม)"><label>KEY</label><output id="keyVal">0</output><small id="keyName">&nbsp;</small><div class="pm"><button id="keyDn">−</button><button id="keyUp">+</button></div></div>
+      <div class="kp-master" title="ระดับเสียงรวม (ลากขึ้น/ลง หรือหมุนล้อเมาส์)"><label>MASTER</label><div class="knob" id="knob" tabindex="0" role="slider" aria-label="ระดับเสียงรวม" aria-valuemin="0" aria-valuemax="100"><i></i></div><output id="masterVal">85%</output></div>
+      <input id="musicVol" type="range" min="0" max="100" hidden>
+      <input id="echo" type="range" min="0" max="100" hidden>
+    </div>
   </div>
 </footer>
 
@@ -263,6 +282,7 @@
       <section>
         <h3>ไมโครโฟน</h3>
         <div class="miceq">
+          <label>ระดับไมค์ <input type="range" id="micVol" min="0" max="150" step="1"><output id="micVolV"></output></label>
           <label>ทุ้ม <input type="range" id="micLow" min="-12" max="12" step="1"><output id="micLowV"></output></label>
           <label>กลาง <input type="range" id="micMid" min="-12" max="12" step="1"><output id="micMidV"></output></label>
           <label>แหลม <input type="range" id="micHigh" min="-12" max="12" step="1"><output id="micHighV"></output></label>
@@ -270,6 +290,35 @@
           <label>เอคโค่ <input type="range" id="echo2" min="0" max="100" step="1"><output id="echo2V"></output></label>
         </div>
       </section>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="mixerModal" hidden>
+  <div class="sheet">
+    <div class="sheet-head"><h2>MIXER · 16 ช่อง</h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-body">
+      <p class="hint" id="mixHint">ปิดเสียง (M) หรือฟังเฉพาะ (S) ทีละช่อง และปรับระดับเสียงแต่ละเครื่องดนตรี ใช้ได้กับเพลง MIDI · ค่าจะรีเซ็ตเมื่อเปลี่ยนเพลง</p>
+      <div class="mixer" id="mixer"></div>
+      <div class="row"><button id="mixReset">รีเซ็ตทุกช่อง</button></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="medleyModal" hidden>
+  <div class="sheet narrow">
+    <div class="sheet-head"><h2>🔀 เมดเลย์ (เพลงต่อเนื่อง)</h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-body">
+      <div class="medmodes">
+        <label><input type="radio" name="medMode" value="off"> <b>ปิด</b><small>เล่นทีละเพลงตามปกติ</small></label>
+        <label><input type="radio" name="medMode" value="fade"> <b>เฟดต่อเพลง</b><small>ใกล้จบเพลง เพลงถัดไปในคิวจะค่อยๆ ดังขึ้นซ้อนกัน</small></label>
+        <label><input type="radio" name="medMode" value="short"> <b>เมดเลย์ท่อนสั้น</b><small>เล่นเพลงละท่อนสั้นๆ (เริ่มก่อนท่อนร้องแรก) แล้วเฟดต่อไปเรื่อยๆ</small></label>
+      </div>
+      <div class="miceq">
+        <label>ระยะเฟด <input type="range" id="medFade" min="3" max="15" step="1"><output id="medFadeV"></output></label>
+        <label>ความยาวต่อเพลง <input type="range" id="medShort" min="45" max="150" step="5"><output id="medShortV"></output></label>
+      </div>
+      <p class="hint">ต้องมีเพลงในคิว และเพลงถัดไปต้องโหลดจาก Drive เสร็จแล้ว (ระบบโหลดล่วงหน้าให้เอง) ถ้ายังไม่เสร็จ จะเล่นเพลงเดิมจนจบแล้วค่อยต่อ</p>
     </div>
   </div>
 </div>
