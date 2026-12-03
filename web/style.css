@@ -504,3 +504,13 @@ body { grid-template-rows: 64px 1fr auto; }
 .qs-ic { font-size: 64px; color: #ff4d57; line-height: 1; }
 .qs-box h2 { margin: 12px 0 6px; }
 .qs-box p { color: #c9d2ff; }
+
+/* libraries (v2.7) */
+.libsel { margin: 0 8px; background: #0b0f22; color: #c9d2ff; border: 1px solid #2c3360; border-radius: 6px; padding: 2px 6px; font-size: 12px; }
+.lib-list { display: grid; gap: 6px; margin: 6px 0; }
+.lib-row { display: flex; align-items: center; gap: 10px; background: #11152b; border: 1px solid #262c4e; border-radius: 8px; padding: 6px 10px; }
+.lib-row label { flex: 1; display: flex; gap: 8px; align-items: center; }
+.lib-row small { color: #8a92c4; }
+.lib-add { display: grid; grid-template-columns: 1fr 2fr 90px auto; gap: 6px; }
+@media (max-width: 760px) { .lib-add { grid-template-columns: 1fr; } }
+.lib-add input { background: #070914; color: #fff; border: 1px solid #2c3360; border-radius: 6px; padding: 7px 9px; min-width: 0; }

@@ -48,7 +48,7 @@
     </div>
     <div class="thead"><span class="c-code">รหัส</span><span class="c-title">ชื่อเพลง</span><span class="c-artist">ศิลปิน</span><span class="c-key">คีย์</span><span class="c-type">ชนิด</span><span class="c-fav"></span></div>
     <div class="vlist" id="vlist" tabindex="0"><div class="vspacer" id="vspacer"></div></div>
-    <div class="libfoot"><span id="libCount">–</span><span id="scanStatus"></span></div>
+    <div class="libfoot"><span id="libCount">–</span><select id="libSel" class="libsel" hidden title="เลือกคลังเพลง"></select><span id="scanStatus"></span></div>
     <div class="empty" id="emptyLib" hidden>
       <div class="empty-icon">🎤</div>
       <h2 id="emptyTitle">ยังไม่มีเพลงในคลัง</h2>
@@ -160,8 +160,14 @@
         <div class="row"><span id="connInfo" class="path"></span></div>
         <div class="row"><button id="btnRescan" class="primary">อัปเดตรายชื่อเพลง</button><button id="btnReconnect">เปลี่ยนการเชื่อมต่อ</button></div>
         <p class="hint">เพิ่มเพลงลงโฟลเดอร์ใน Drive แล้วกด "อัปเดตรายชื่อเพลง" ทุกเครื่องจะเห็นเพลงใหม่ แก้ชื่อเพลงหรือศิลปินได้ในชีต Karaoke Songs</p>
-        <div class="row"><button id="btnPcImport">📂 อ่านข้อมูลเพลงจากโฟลเดอร์ใน PC (เร็ว)</button></div>
+        <div class="row"><button id="btnPcImport">📂 อ่านข้อมูลเพลงจากโฟลเดอร์ใน PC (เร็ว)</button><button id="btnImportSheet">📥 นำเข้าจากชีตเดิม</button></div>
         <p class="hint">ใช้บน PC ด้วย Chrome: เลือกโฟลเดอร์เพลงในเครื่องที่โครงสร้างเหมือนใน Drive โปรแกรมจะอ่านชื่อเพลง ศิลปิน คีย์ จากไฟล์ในเครื่องแทนการดาวน์โหลด (ไฟล์เพลงไม่ถูกอัปโหลด) ไฟล์ที่หาไม่เจอจะอ่านจาก Drive ตามปกติ</p>
+      </section>
+      <section>
+        <h3>คลังเพลงเพิ่มเติม (บัญชี Google อื่น)</h3>
+        <div id="libList" class="lib-list"></div>
+        <div class="lib-add"><input id="libName" placeholder="ชื่อเรียก เช่น บัญชีโรงเรียน" autocomplete="off"><input id="libUrl" placeholder="URL ของ Apps Script ในบัญชีนั้น (…/exec)" autocomplete="off"><input id="libPin" placeholder="PIN" autocomplete="off"><button id="libAdd">＋ เพิ่มคลัง</button></div>
+        <p class="hint">เพลงทุกคลังรวมอยู่ในรายชื่อเดียว เลือกดูทีละคลังได้ที่ด้านล่างรายชื่อ ตั้งค่านี้แยกแต่ละเครื่อง (เครื่อง Copy ต้องเพิ่มคลังเดียวกันจึงจะแสดงเนื้อร้องของเพลงในคลังนั้นได้) · ถ้าเพลงในบัญชีอื่นแชร์โฟลเดอร์ให้บัญชีหลักได้ ใส่ชื่อโฟลเดอร์นั้นเพิ่มใน MUSIC_FOLDER ของคลังหลักได้เลย ไม่ต้องติดตั้งเพิ่ม</p>
       </section>
       <section>
         <h3>พื้นที่เก็บเพลงในเครื่องนี้</h3>

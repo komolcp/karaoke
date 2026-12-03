@@ -118,6 +118,38 @@ const TMP = path.join(SRC_ROOT, '..', 'drive-inc');
   const gas2 = makeGas(CODE, makeDrive(TMP), null);
   gas2.scanAll();
   assert.strictEqual(songsOf(gas2).songs.find((s) => s.ext === 'emk').code, 'PM30222');
+  // 6) import from an old sheet: other account (ids differ) -> matched by folder + file; same account -> rows added
+  { const g3 = makeGas(CODE, makeDrive(TMP), null);
+    let rr = JSON.parse(g3.doGet({ pin: '1234', a: 'scan', restart: '1' })); while (rr.walking) rr = JSON.parse(g3.doGet({ pin: '1234', a: 'scan' }));
+    const before = JSON.parse(g3.doGet({ pin: '1234', a: 'pending' })).total;
+    const songsRows = gas.state().sheets.Songs; // the first sheet (has real details)
+    const head = songsRows[0];
+    const other = [head.slice(0, 15)].concat(songsRows.slice(1).map((r) => ['X' + r[0]].concat(r.slice(1, 15)))); // old 15-column layout, other ids
+    g3.others['OLD1234567890123456789012345'] = { Songs: other };
+    const res = JSON.parse(g3.doPost(JSON.stringify({ pin: '1234', a: 'importSheet', src: 'https://docs.google.com/spreadsheets/d/OLD1234567890123456789012345/edit' })));
+    console.log('import other account', JSON.stringify(res), 'pending before', before);
+    assert.ok(res.matched >= 3 && res.pending < before);
+    const g4 = makeGas(CODE, makeDrive(TMP), null);
+    g4.state().sheets['นำเข้า'] = songsRows.map((r) => r.slice());
+    const res2 = JSON.parse(g4.doPost(JSON.stringify({ pin: '1234', a: 'importSheet', src: '' })));
+    console.log('import same account into an empty sheet', JSON.stringify(res2));
+    assert.ok(res2.added >= 4);
+    let r4 = JSON.parse(g4.doGet({ pin: '1234', a: 'scan', restart: '1' })); while (r4.walking) r4 = JSON.parse(g4.doGet({ pin: '1234', a: 'scan' }));
+    assert.ok(r4.pending <= 1, 'only the row that had no details is read again');
+    assert.ok(songsOf(g4).songs.some((x) => x.title === 'ใจสั่งมาว่าฮักเจ้า' && x.ext === 'emk'));
+  }
+  // 7) several song folders
+  { fs.mkdirSync(path.join(TMP, 'แชร์มา/ชุด1'), { recursive: true });
+    fs.copyFileSync(path.join(TMP, 'Karaoke/MP3/ทดสอบ - เพลงเอ็มพีสาม.mp3'), path.join(TMP, 'แชร์มา/ชุด1/คนอื่น - เพลงแชร์.mp3'));
+    const CODE2 = path.join(TMP, '..', 'Code-multi.gs');
+    fs.writeFileSync(CODE2, fs.readFileSync(CODE, 'utf8').replace("const MUSIC_FOLDER = 'Karaoke';", "const MUSIC_FOLDER = 'Karaoke, แชร์มา';"));
+    const g5 = makeGas(CODE2, makeDrive(TMP), null);
+    let r5 = JSON.parse(g5.doGet({ pin: '1234', a: 'scan', restart: '1' })); while (r5.walking) r5 = JSON.parse(g5.doGet({ pin: '1234', a: 'scan' }));
+    const ss5 = songsOf(g5).songs;
+    const sh = ss5.find((x) => x.title === 'เพลงแชร์');
+    console.log('multi-folder songs', ss5.length, sh && sh.folder);
+    assert.ok(sh && sh.folder === 'แชร์มา/ชุด1'); assert.ok(ss5.some((x) => x.folder === 'MP3'));
+    fs.rmSync(path.join(TMP, 'แชร์มา'), { recursive: true }); }
   // playlists
   const post = (b) => JSON.parse(gas.doPost(JSON.stringify({ pin: '1234', ...b })));
   assert.ok(post({ a: 'plSet', name: 'สงกรานต์', items: [{ id: emk.id, title: emk.title }], by: 'คอม' }).ok);

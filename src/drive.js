@@ -7,25 +7,31 @@ export { LS };
 import { emkInfoFromPrefix, emkInfoRange, emkInfoFromBlock, lyrHeader, karHeader } from './formats.js';
 
 // the song list can be large (100k+ songs): keep it in Cache Storage, not localStorage
-const LIB_KEY = 'https://karaoke.cache/__library.json';
-let libMem = null;
-export async function getLibCache() {
-  if (libMem) return libMem;
-  try { const c = await caches.open('karaoke-lib'); const r = await c.match(LIB_KEY); if (r) libMem = await r.json(); } catch { }
-  if (!libMem) { const old = LS.get('lib', null); if (old) libMem = old; }
-  return libMem;
+const LIB_KEY = 'https://karaoke.cache/__library.json'; // the main library (kept for older versions)
+const libMem = new Map();
+const libKeyOf = (key) => (key ? `https://karaoke.cache/__library-${key}.json` : LIB_KEY);
+export async function getLibCache(key = '') {
+  if (libMem.has(key)) return libMem.get(key);
+  let lib = null;
+  try { const c = await caches.open('karaoke-lib'); const r = await c.match(libKeyOf(key)); if (r) lib = await r.json(); } catch { }
+  if (!lib && !key) { const old = LS.get('lib', null); if (old) lib = old; }
+  if (lib) libMem.set(key, lib);
+  return lib;
 }
-export async function setLibCache(lib) {
-  libMem = lib;
-  try { localStorage.removeItem('k.lib'); } catch { }
-  try { const c = await caches.open('karaoke-lib'); await c.put(LIB_KEY, new Response(JSON.stringify(lib), { headers: { 'content-type': 'application/json' } })); } catch { }
+export async function setLibCache(lib, key = '') {
+  libMem.set(key, lib);
+  if (!key) try { localStorage.removeItem('k.lib'); } catch { }
+  try { const c = await caches.open('karaoke-lib'); await c.put(libKeyOf(key), new Response(JSON.stringify(lib), { headers: { 'content-type': 'application/json' } })); } catch { }
 }
+/** short stable id of a library (from its Apps Script URL), stored with each song as `src` */
+export function libKey(url) { let h = 5381; for (const ch of String(url)) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0; return 'L' + h.toString(36); }
 
 const CACHE = 'karaoke-songs-v1';
 const DRIVE = () => LS.get('driveBase', 'https://www.googleapis.com/drive/v3/files');
 
 export class Backend {
-  constructor(url, pin) { this.url = url; this.pin = pin; this.token = null; this.tokenExp = 0; }
+  constructor(url, pin, { name = '', extra = false } = {}) { this.url = url; this.pin = pin; this.token = null; this.tokenExp = 0; this.name = name; this.extra = extra; this.key = extra ? libKey(url) : '';
+    this.driveBase = LS.get('devDriveFromUrl', false) ? new URL(url).origin + '/drive/v3/files' : null; } // test setups only
 
   async call(a, extra = {}) {
     const u = new URL(this.url);
@@ -69,13 +75,13 @@ export class Backend {
   }
 
   async library() {
-    const cached = await getLibCache();
+    const cached = await getLibCache(this.key);
     try {
       const j = await this.call('list', cached ? { since: cached.stamp } : {});
       if (j.same && cached) return cached;
       const lib = { stamp: j.stamp, soundfonts: j.soundfonts || [], songs: j.songs.map((r) => Object.fromEntries(j.cols.map((c, i) => [c, r[i]]))) };
-      LS.set('sfList', lib.soundfonts);
-      await setLibCache(lib);
+      if (!this.extra) LS.set('sfList', lib.soundfonts);
+      await setLibCache(lib, this.key);
       return lib;
     } catch (e) {
       if (cached) { cached.offline = String(e.message); return cached; }
@@ -178,7 +184,7 @@ export class Backend {
     try { cache = await caches.open(CACHE); const hit = await cache.match(key); if (hit) return new Uint8Array(await hit.arrayBuffer()); } catch { }
     const get = async (force) => {
       const tok = await this.getToken(force);
-      return fetch(`${DRIVE()}/${id}?alt=media&supportsAllDrives=true`, { headers: { Authorization: 'Bearer ' + tok } });
+      return fetch(`${this.driveBase || DRIVE()}/${id}?alt=media&supportsAllDrives=true`, { headers: { Authorization: 'Bearer ' + tok } });
     };
     let r = await get(false);
     if (r.status === 401 || r.status === 403) r = await get(true);
@@ -198,7 +204,7 @@ export class Backend {
 
   /** fetch part of a Drive file (no cache) */
   async range(id, a, b) {
-    const get = async (force) => fetch(`${DRIVE()}/${id}?alt=media&supportsAllDrives=true`, { headers: { Authorization: 'Bearer ' + (await this.getToken(force)), Range: `bytes=${a}-${b}` } });
+    const get = async (force) => fetch(`${this.driveBase || DRIVE()}/${id}?alt=media&supportsAllDrives=true`, { headers: { Authorization: 'Bearer ' + (await this.getToken(force)), Range: `bytes=${a}-${b}` } });
     let r = await get(false);
     if (r.status === 401 || (r.status === 403 && Date.now() - (this.lastRefresh || 0) > 60000)) { this.lastRefresh = Date.now(); r = await get(true); }
     if (!r.ok) throw new Error('HTTP ' + r.status);

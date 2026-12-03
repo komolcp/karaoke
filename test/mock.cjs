@@ -74,12 +74,15 @@ function makeGas(codePath, driveIn, statePath) {
         };
       },
       setFrozenRows() { }, setColumnWidth() { }, hideColumns() { }, hideSheet() { },
+      getDataRange() { return { getValues: () => data.map((r) => r.slice()) }; },
       deleteRow(r) { data.splice(r - 1, 1); },
     };
     return sh;
   }
+  const others = {}; // other spreadsheets for openById: id -> {sheets}
   const ss = {
     getName: () => 'Karaoke Songs',
+    getSheets: () => Object.keys(state.sheets).map(sheetObj),
     getSheetByName: (n) => (state.sheets[n] ? sheetObj(n) : null),
     insertSheet: (n) => { state.sheets[n] = []; return sheetObj(n); },
     toast() { },
@@ -91,12 +94,13 @@ function makeGas(codePath, driveIn, statePath) {
     getContent: () => Array.from(new Int8Array(r.body.buffer, r.body.byteOffset, r.body.length)),
   });
   const ctx = {
-    SpreadsheetApp: { getActiveSpreadsheet: () => ss, getUi: () => { throw new Error('no ui'); } },
+    SpreadsheetApp: { getActiveSpreadsheet: () => ss, getUi: () => { throw new Error('no ui'); },
+      openById: (id) => { const o = others[id]; if (!o) throw new Error('not found'); return { getSheetByName: (n) => (o[n] ? { getDataRange: () => ({ getValues: () => o[n].map((r) => r.slice()) }) } : null), getSheets: () => Object.values(o).map((d) => ({ getDataRange: () => ({ getValues: () => d.map((r) => r.slice()) }) })) }; } },
     UrlFetchApp: {
       fetch: (url, o = {}) => { stats.fetches++; return resp(drive.handle('GET', url, o.headers || {})); },
       fetchAll: (reqs) => reqs.map((q) => { stats.fetches++; return resp(drive.handle('GET', q.url, q.headers || {})); }),
     },
-    Drive: { Files: { list: (o) => {
+    Drive: { Files: { get: (id) => { const f = drive.byId.get(id); if (!f) throw new Error('nf'); return { id: f.id, name: f.name }; }, list: (o) => {
       const u = new URL('http://x/drive/v3/files');
       u.searchParams.set('q', o.q);
       const r = drive.handle('GET', u.pathname + u.search, { Authorization: 'Bearer tok-1' });
@@ -119,7 +123,7 @@ function makeGas(codePath, driveIn, statePath) {
     scanAll() { ctx.__scanAll(); save(); },
     set: (k, v) => ctx.__set(k, v),
     state: () => state,
-    stats,
+    stats, others,
     setDrive: (d) => { drive = d; },
   };
 }

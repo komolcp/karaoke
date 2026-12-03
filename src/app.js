@@ -3,13 +3,14 @@ import { detectChords, chordName, namesFor, parseChord, chordsToText, chordsFrom
 import { TUNINGS, detectPitch, nearestString, noteName, midiToHz, hzToMidi } from './tuner.js';
 import { Engine, EQ_FREQS } from './engine.js';
 import { Stage, W, H } from './stage.js';
-import { Backend, LS, clearSongCache, storageInfo, getLibCache, setLibCache } from './drive.js';
+import { Backend, LS, clearSongCache, storageInfo, getLibCache, setLibCache, libKey } from './drive.js';
+const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 import { loadMidiSong, parseLrc } from './formats.js';
 import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.6.4';
+const APP_VERSION = '2.7.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -57,6 +58,66 @@ async function connect(url, pin) {
   $('connInfo').textContent = `เชื่อมต่อกับ "${ping.name}" แล้ว`;
   return ping;
 }
+/* ---------------- several libraries (Google accounts) ---------------- */
+let extraLibs = LS.get('libs', []), extraBe = [], libFilter = LS.get('libFilter', 'all');
+function buildExtraBe() { extraBe = extraLibs.filter((l) => l.on !== false).map((l) => new Backend(l.url, l.pin, { name: l.name, extra: true })); }
+buildExtraBe();
+function beOf(s) {
+  if (!s || !s.src) { if (!be) throw new Error('ยังไม่ได้เชื่อมต่อคลังเพลง'); return be; }
+  const b = extraBe.find((x) => x.key === s.src);
+  if (!b) throw new Error(`เครื่องนี้ยังไม่ได้เพิ่มคลังเพลง "${s.srcName || s.src}" (เพิ่มได้ที่ ⚙ ตั้งค่า → คลังเพลงเพิ่มเติม)`);
+  return b;
+}
+const allBe = () => (be ? [be] : []).concat(extraBe);
+function renderLibSel() {
+  const sel = $('libSel');
+  if (!extraBe.length) { sel.hidden = true; if (libFilter !== 'all') { libFilter = 'all'; } return; }
+  sel.hidden = false;
+  sel.innerHTML = '<option value="all">ทุกคลัง</option><option value="">คลังหลัก</option>' + extraBe.map((b) => `<option value="${b.key}">${esc(b.name)}</option>`).join('');
+  if (![...sel.options].some((o) => o.value === libFilter)) libFilter = 'all';
+  sel.value = libFilter;
+}
+function renderLibs() {
+  const box = $('libList'); box.innerHTML = '';
+  extraLibs.forEach((l, i) => {
+    const row = document.createElement('div'); row.className = 'lib-row';
+    const n = library.filter((s) => s.src === libKey(l.url)).length;
+    row.innerHTML = `<label><input type="checkbox" ${l.on !== false ? 'checked' : ''}> <b></b></label><small></small><button class="danger" title="ลบคลังนี้ออกจากเครื่องนี้">ลบ</button>`;
+    row.querySelector('b').textContent = l.name; row.querySelector('small').textContent = l.on !== false ? `${n.toLocaleString()} เพลง` : 'ปิดอยู่';
+    row.querySelector('input').onchange = (e) => { l.on = e.target.checked; saveLibs(); };
+    row.querySelector('button').onclick = async () => { if (await ask('ลบคลังเพลง?', `ลบ "${l.name}" ออกจากเครื่องนี้ (ไฟล์ใน Drive ไม่ถูกลบ)`, { ok: 'ลบ', danger: true })) { extraLibs.splice(i, 1); saveLibs(); } };
+    box.append(row);
+  });
+  if (!extraLibs.length) box.innerHTML = '<p class="hint">ยังไม่มี – ใช้เมื่อมีเพลงอยู่ในบัญชี Google อื่น (ติดตั้งชีต + Apps Script ในบัญชีนั้น 1 ชุด)</p>';
+}
+function saveLibs() { LS.set('libs', extraLibs); buildExtraBe(); renderLibs(); loadLibrary(true).then(renderLibs); }
+async function addLib() {
+  const name = $('libName').value.trim(), url = $('libUrl').value.trim(), pin = $('libPin').value.trim();
+  if (!name || !url || !pin) { toast('กรอกชื่อ URL และ PIN ให้ครบ', { err: true }); return; }
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/.test(url) && !LS.get('devAllowAnyUrl', false)) { toast('URL ต้องเป็นของ Apps Script (ลงท้ายด้วย /exec)', { err: true }); return; }
+  if ((LS.get('url', '') || DEFAULT_URL) === url || extraLibs.some((l) => l.url === url)) { toast('มีคลังนี้อยู่แล้ว', { err: true }); return; }
+  const btn = $('libAdd'); btn.disabled = true;
+  try {
+    const ping = await new Backend(url, pin).call('ping');
+    extraLibs.push({ name, url, pin, on: true }); $('libName').value = $('libUrl').value = $('libPin').value = '';
+    toast(`เพิ่มคลัง "${name}" แล้ว (ชีต ${ping.name})`); saveLibs();
+  } catch (e) { toast('เชื่อมต่อคลังนี้ไม่ได้: ' + e.message, { err: true, ms: 7000 }); }
+  finally { btn.disabled = false; }
+}
+async function importOldSheet() {
+  const src = await ask('นำเข้าจากชีตเดิม', 'วางลิงก์ชีต Karaoke Songs เดิม (หรือเว้นว่าง ถ้าคัดลอกแท็บของชีตเดิมมาไว้ในชีตปัจจุบัน แล้วตั้งชื่อแท็บว่า "นำเข้า") ระบบจะดึงชื่อเพลง ศิลปิน คีย์ ที่เคยอ่านไว้มาใส่ ไม่ต้องอ่านไฟล์ใหม่', { input: '', ok: 'นำเข้า' });
+  if (src === null || src === false || src === undefined) return;
+  $('settings').hidden = true;
+  $('scanStatus').textContent = 'กำลังนำเข้าจากชีตเดิม… (อาจใช้เวลา 1–3 นาทีถ้าเพลงเยอะ)';
+  try {
+    const r = await be.post('importSheet', { src: String(src).trim() });
+    await loadLibrary(true);
+    toast(`นำเข้าแล้ว: ใช้ข้อมูลเดิม ${r.matched.toLocaleString()} เพลง · เพิ่มใหม่ ${r.added.toLocaleString()} เพลง (จาก ${r.total.toLocaleString()} แถว) · ยังรออ่านข้อมูล ${r.pending.toLocaleString()}` + (r.added ? ' · กด "อัปเดตรายชื่อเพลง" 1 ครั้งเพื่อตรวจว่าไฟล์ยังอยู่ครบ' : ''), { ms: 14000 });
+  } catch (e) {
+    toast(/ไม่รู้จักคำสั่ง/.test(e.message) ? 'ต้องอัปเดตโค้ด Apps Script เป็นเวอร์ชัน 1.7 ก่อน' : 'นำเข้าไม่สำเร็จ: ' + e.message, { err: true, ms: 12000 });
+  } finally { $('scanStatus').textContent = ''; }
+}
+
 const KIND_ORDER = { midi: 0, audio: 1, video: 2 };
 const collator = new Intl.Collator('th', { numeric: true, sensitivity: 'base' });
 function sortLibrary(list) {
@@ -66,7 +127,17 @@ async function loadLibrary(quiet) {
   if (!quiet) $('scanStatus').textContent = 'กำลังโหลดรายชื่อเพลง…';
   try {
     const lib = await be.library();
-    library = sortLibrary(lib.songs.map(indexSong));
+    let all = lib.songs;
+    for (const b of extraBe) {
+      try {
+        const x = await b.library();
+        for (const sg of x.songs) { sg.src = b.key; sg.srcName = b.name; }
+        all = all.concat(x.songs);
+        if (x.offline) toast(`คลัง "${b.name}" ออฟไลน์ – ใช้รายชื่อที่เก็บไว้`, { ms: 5000 });
+      } catch (e) { toast(`โหลดคลัง "${b.name}" ไม่ได้: ${e.message}`, { err: true, ms: 7000 }); }
+    }
+    library = sortLibrary(all.map(indexSong));
+    renderLibSel();
     if (!quiet) $('scanStatus').innerHTML = '';
     if (lib.offline) { $('scanStatus').innerHTML = '<span class="offline">ออฟไลน์ – ใช้รายชื่อเพลงที่เก็บไว้</span>'; }
     if (!library.length && lib.stamp === '0') rescan(); // first time: scan automatically
@@ -81,11 +152,15 @@ async function rescan() {
   $('scanStatus').textContent = 'กำลังสแกน Google Drive…';
   $('btnEmptyScan').disabled = true;
   try {
-    const r = await be.scan((p) => {
-      $('scanStatus').textContent = p.busy ? 'มีเครื่องอื่นกำลังสแกนอยู่ รอสักครู่…'
+    let r;
+    for (const b of allBe()) {
+    const tag = extraBe.length ? `[${b.extra ? b.name : 'คลังหลัก'}] ` : '';
+    r = await b.scan((p) => {
+      $('scanStatus').textContent = tag + (p.busy ? 'มีเครื่องอื่นกำลังสแกนอยู่ รอสักครู่…'
         : p.reading ? `กำลังอ่านข้อมูลเพลง… เหลือ ${(p.pending || 0).toLocaleString()} จาก ${(p.total || 0).toLocaleString()} ไฟล์ (เปิดหน้านี้ไว้จนเสร็จ)`
-        : `กำลังตรวจโฟลเดอร์… ${(p.visited || 0).toLocaleString()} โฟลเดอร์ · ข้ามที่ไม่เปลี่ยน ${(p.skipped || 0).toLocaleString()} · มีเปลี่ยน ${(p.changed || 0).toLocaleString()}`;
+        : `กำลังตรวจโฟลเดอร์… ${(p.visited || 0).toLocaleString()} โฟลเดอร์ · ข้ามที่ไม่เปลี่ยน ${(p.skipped || 0).toLocaleString()} · มีเปลี่ยน ${(p.changed || 0).toLocaleString()}`);
     }, async () => { await loadLibrary(true); }); // new songs show up (by file name) before their details are read
+    }
     await loadLibrary(true);
     toast(`อัปเดตแล้ว พบเพลง ${library.length.toLocaleString()} เพลง · ตรวจ ${r.visited.toLocaleString()} โฟลเดอร์ (ข้าม ${r.skipped.toLocaleString()} ที่ไม่เปลี่ยน)`, { ms: 7000 });
     return r;
@@ -106,9 +181,14 @@ async function pcImport() {
     const { index, count } = await pickAndIndex((n) => say(`กำลังรวบรวมไฟล์ในเครื่อง… ${n.toLocaleString()} ไฟล์`));
     if (!count) throw new Error('ไม่พบไฟล์ EMK / MIDI / KAR ในโฟลเดอร์ที่เลือก');
     const t0 = Date.now();
-    const r = await importFromPc(be, index, (p) => say(
+    const r = { total: 0, saved: 0, notfound: 0, size: 0 };
+    for (const b of allBe()) {
+    const tag = extraBe.length ? `[${b.extra ? b.name : 'คลังหลัก'}] ` : '';
+    const one = await importFromPc(b, index, (p) => say(tag + (
       p.phase === 'list' ? `กำลังดึงรายการเพลงที่ยังไม่มีชื่อ… ${p.got.toLocaleString()} / ${p.total.toLocaleString()}`
-        : `${p.phase === 'save' ? 'กำลังบันทึกลงชีต…' : 'กำลังอ่านไฟล์ในเครื่อง…'} ${p.read.toLocaleString()} / ${p.total.toLocaleString()} · บันทึกแล้ว ${p.saved.toLocaleString()}${p.notfound + p.size ? ` · ไม่พบในเครื่อง ${(p.notfound + p.size).toLocaleString()}` : ''}`));
+        : `${p.phase === 'save' ? 'กำลังบันทึกลงชีต…' : 'กำลังอ่านไฟล์ในเครื่อง…'} ${p.read.toLocaleString()} / ${p.total.toLocaleString()} · บันทึกแล้ว ${p.saved.toLocaleString()}${p.notfound + p.size ? ` · ไม่พบในเครื่อง ${(p.notfound + p.size).toLocaleString()}` : ''}`)));
+    for (const k of Object.keys(r)) r[k] += one[k] || 0;
+    }
     await loadLibrary(true);
     const min = Math.max(1, Math.round((Date.now() - t0) / 60000));
     toast(r.total ? `อ่านจาก PC เสร็จใน ~${min} นาที: บันทึก ${r.saved.toLocaleString()} เพลง` + (r.notfound + r.size ? ` · ไม่พบในเครื่อง/ขนาดไม่ตรง ${(r.notfound + r.size).toLocaleString()} (จะอ่านจาก Drive เมื่อกดอัปเดตรายชื่อเพลง)` : '') : 'ไม่มีเพลงที่ต้องอ่านข้อมูลแล้ว', { ms: 12000 });
@@ -376,6 +456,7 @@ function applyFilter() {
   else if (filter === 'hist') { const m = new Map(library.map((s) => [s.id, s])); src = history.map((p) => m.get(p)).filter(Boolean); }
   else if (filter === 'pl') src = playlistSongs();
   else if (filter !== 'all') src = library.filter((s) => s.kind === filter);
+  if (extraBe.length && libFilter !== 'all') src = src.filter((s) => (s.src || '') === libFilter);
   view = toks.length ? src.filter((s) => toks.every((t) => s._q.includes(t))) : src;
   $('plBar').hidden = filter !== 'pl';
   if (toks.length) {
@@ -481,7 +562,7 @@ function exec(a, args = {}, from = null) {
 
 /* ---------------- queue ---------------- */
 const uid = () => Math.random().toString(36).slice(2, 10);
-const slim = (s) => ({ uid: s.uid || uid(), id: s.id, ext: s.ext, kind: s.kind, code: s.code, title: s.title, artist: s.artist, key: s.key, modified: s.modified, lyrId: s.lyrId, curId: s.curId, lrcId: s.lrcId, size: s.size });
+const slim = (s) => ({ uid: s.uid || uid(), src: s.src || '', srcName: s.srcName || '', id: s.id, ext: s.ext, kind: s.kind, code: s.code, title: s.title, artist: s.artist, key: s.key, modified: s.modified, lyrId: s.lyrId, curId: s.curId, lrcId: s.lrcId, size: s.size });
 function saveQueue() { if (!isCopy()) LS.set('queue', queue.map(slim)); }
 function addToQueue(s, playNow = false, from = null, next = false) {
   if (!s) return;
@@ -522,10 +603,11 @@ let prefetching = null;
 function prefetchNext() {
   const s = queue[0];
   if (!s || !be || prefetching === s.id) return;
+  let b; try { b = beOf(s); } catch { return; }
   if (s.kind === 'video' && s.size > 150 * 1048576) return; // large videos: load on demand
   prefetching = s.id;
-  const jobs = [be.file(s.id, s.modified)];
-  if (s.lyrId) jobs.push(be.file(s.lyrId, s.modified)); if (s.curId) jobs.push(be.file(s.curId, s.modified)); if (s.lrcId) jobs.push(be.file(s.lrcId, s.modified));
+  const jobs = [b.file(s.id, s.modified)];
+  if (s.lyrId) jobs.push(b.file(s.lyrId, s.modified)); if (s.curId) jobs.push(b.file(s.curId, s.modified)); if (s.lrcId) jobs.push(b.file(s.lrcId, s.modified));
   Promise.all(jobs).catch(() => { }).finally(() => { if (prefetching === s.id) prefetching = null; });
 }
 
@@ -540,17 +622,18 @@ async function playNext() {
 async function loadSongData(s, prog) {
   if (!be) throw new Error('ยังไม่ได้เชื่อมต่อคลังเพลง');
   if (WEB_UNPLAYABLE.includes(s.ext)) throw new Error(`ไฟล์ ${s.ext.toUpperCase()} เล่นบนเว็บไม่ได้ ต้องแปลงเป็น MP4 ก่อน (ใช้โปรแกรมบน Windows)`);
+  const lb = beOf(s); // the library (Google account) this song belongs to
   if (s.kind === 'midi') {
     const [main, lyr, cur] = await Promise.all([
-      be.file(s.id, s.modified, prog),
-      s.lyrId ? be.file(s.lyrId, s.modified) : null,
-      s.curId ? be.file(s.curId, s.modified) : null,
+      lb.file(s.id, s.modified, prog),
+      s.lyrId ? lb.file(s.lyrId, s.modified) : null,
+      s.curId ? lb.file(s.curId, s.modified) : null,
     ]);
     const song = loadMidiSong({ ext: s.ext, main, lyr, cur, meta: { title: s.title, artist: s.artist, key: s.key, code: s.code } });
     song.id = s.id;
     return song;
   }
-  const [bytes, lrc] = await Promise.all([be.file(s.id, s.modified, prog), s.lrcId ? be.file(s.lrcId, s.modified).catch(() => null) : null]);
+  const [bytes, lrc] = await Promise.all([lb.file(s.id, s.modified, prog), s.lrcId ? lb.file(s.lrcId, s.modified).catch(() => null) : null]);
   if (mediaUrl) { const old = mediaUrl; setTimeout(() => URL.revokeObjectURL(old), 30000); } // the old deck may still be fading out
   mediaUrl = URL.createObjectURL(new Blob([bytes], { type: MIME[s.ext] || '' }));
   return { kind: s.kind, id: s.id, title: s.title, artist: s.artist, code: s.code, key: s.key, url: mediaUrl, lyrics: lrc ? parseLrc(lrc) : [] };
@@ -862,7 +945,7 @@ async function startRoom() {
     onOther: (e) => { if (e === 'pl') loadPlaylists(true); },
     onCmdFailed: () => toast('ส่งคำสั่งถึงเครื่อง Master ไม่สำเร็จ กำลังเชื่อมต่อใหม่… ลองกดอีกครั้ง', { err: true, ms: 5000 }),
   });
-  window.__karaoke = { engine, stage, get medley() { return medley; }, room, act, snapshot, get queue() { return queue; }, get follow() { return follow; }, get current() { return current; }, log: [] };
+  window.__karaoke = { engine, stage, get library() { return library; }, get medley() { return medley; }, room, act, snapshot, get queue() { return queue; }, get follow() { return follow; }, get current() { return current; }, log: [] };
   renderRoom();
   try { await room.start(); }
   catch (e) { toast('ระบบห้องใช้ไม่ได้ตอนนี้ – ใช้งานเครื่องเดียวได้ตามปกติ (' + e.message + ')', { err: true, ms: 7000 }); }
@@ -1011,6 +1094,7 @@ async function openSettings() {
   $('selTheme').value = settings.theme; $('chkAutoNext').checked = settings.autoNext; $('chkMonitor').checked = settings.monitorMic;
   renderSfSelect();
   $('appVer').textContent = APP_VERSION;
+  renderLibs();
   const st = await storageInfo();
   $('cacheInfo').textContent = st ? `ใช้ไปแล้ว ${fmtMB(st.used)}${st.quota ? ' จาก ' + fmtMB(st.quota) : ''}` : '';
   try {
@@ -1719,6 +1803,9 @@ function wire() {
   $('btnPcImport').onclick = () => pcImport();
   wireGuitar(); wireTuner();
   $('btnQuit').onclick = () => quitApp();
+  $('libAdd').onclick = () => addLib();
+  $('btnImportSheet').onclick = () => importOldSheet();
+  $('libSel').onchange = (e) => { libFilter = e.target.value; LS.set('libFilter', libFilter); applyFilter(); };
   $('qsReopen').onclick = () => location.reload();
   $('btnReconnect').onclick = () => { $('settings').hidden = true; showConnect(); };
   $('btnConnect').onclick = async () => {

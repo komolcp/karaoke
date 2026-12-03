@@ -5,10 +5,10 @@
  * ตั้งค่า 2 บรรทัดนี้ก่อนใช้งาน
  */
 const PIN = '1234';            // รหัสผ่านที่ต้องใส่ในเว็บแอป (เปลี่ยนเป็นของคุณเอง)
-const MUSIC_FOLDER = 'Karaoke'; // ชื่อโฟลเดอร์เพลงใน My Drive หรือวาง ID ของโฟลเดอร์
+const MUSIC_FOLDER = 'Karaoke'; // ชื่อโฟลเดอร์เพลงใน My Drive หรือ ID ของโฟลเดอร์ · หลายโฟลเดอร์คั่นด้วยจุลภาค เช่น 'Karaoke, เพลงที่แชร์มา' (ใช้โฟลเดอร์ที่คนอื่นแชร์ให้ได้)
 
 /* ============================================================ */
-const VERSION = '1.6';
+const VERSION = '1.7';
 const SHEET_NAME = 'Songs';
 const HEAD = ['id', 'file', 'folder', 'ext', 'kind', 'size', 'modified', 'code', 'title', 'artist', 'key', 'lyrId', 'curId', 'lrcId', 'status', 'parentId'];
 const FOLDER_SHEET = '_Folders';
@@ -59,6 +59,7 @@ function doPost(e) {
       else if (b.a === 'plDelete') out = deletePlaylist_(String(b.name || ''));
       else if (b.a === 'plRename') out = renamePlaylist_(String(b.from || ''), String(b.to || '').trim());
       else if (b.a === 'meta') out = saveMeta_(b.items || []);
+      else if (b.a === 'importSheet') out = importSheet_(String(b.src || ''));
       else if (b.a === 'chordSet') out = setChords_(String(b.id || ''), String(b.chords || ''), String(b.title || ''), String(b.by || ''));
       else throw new Error('ไม่รู้จักคำสั่ง ' + b.a);
     } finally { lock.releaseLock(); }
@@ -129,6 +130,73 @@ function renamePlaylist_(from, to) {
   return { ok: true };
 }
 
+/* ---------------- import song details from an older "Karaoke Songs" sheet ----------------
+ * src = link / ID of the old spreadsheet, or '' to use a tab named "นำเข้า" copied into this spreadsheet.
+ * Rows are matched by Drive file id, then by folder + file name (old sheet from another account).
+ * Old rows not yet in this sheet are added (same account), so the next update does not need to read them again. */
+function importSheet_(src) {
+  let sh;
+  if (src) {
+    const m = src.match(/[-\w]{25,}/);
+    let ss;
+    try { ss = SpreadsheetApp.openById(m ? m[0] : src); }
+    catch (e) { throw new Error('เปิดชีตเดิมไม่ได้: ' + e.message + ' — ถ้าเป็นเรื่องสิทธิ์ ให้อัปเดต appsscript.json แล้วกด Run setup อีกครั้ง หรือคัดลอกแท็บของชีตเดิมมาไว้ในชีตนี้ แล้วตั้งชื่อแท็บว่า นำเข้า'); }
+    sh = ss.getSheetByName(SHEET_NAME) || ss.getSheets()[0];
+  } else {
+    sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('นำเข้า');
+    if (!sh) throw new Error('ไม่พบแท็บชื่อ "นำเข้า" ในชีตนี้ (หรือวางลิงก์ชีตเดิม)');
+  }
+  const all = sh.getDataRange().getValues();
+  if (all.length < 2) return { ok: true, matched: 0, added: 0, total: 0 };
+  const head = all[0].map((h) => String(h).trim().toLowerCase());
+  const col = (names) => { for (const n of names) { const i = head.indexOf(n); if (i >= 0) return i; } return -1; };
+  const O = { id: col(['id']), file: col(['file', 'ไฟล์', 'ชื่อไฟล์']), folder: col(['folder', 'โฟลเดอร์']), code: col(['code', 'รหัส']), title: col(['title', 'ชื่อเพลง']),
+    artist: col(['artist', 'ศิลปิน']), key: col(['key', 'คีย์']), status: col(['status']), ext: col(['ext']), kind: col(['kind']), size: col(['size']), modified: col(['modified']),
+    lyrId: col(['lyrid']), curId: col(['curid']), lrcId: col(['lrcid']), parentId: col(['parentid']) };
+  if (O.title < 0 || (O.id < 0 && O.file < 0)) throw new Error('ชีตเดิมไม่มีคอลัมน์ title / id หรือ file');
+  const g = (r, k) => (O[k] >= 0 ? r[O[k]] : '');
+  const cur = sheet_();
+  const n = cur.getLastRow() - 1;
+  const rows = n > 0 ? cur.getRange(2, 1, n, HEAD.length).getValues() : [];
+  const byId = {}, byPath = {};
+  rows.forEach((r, i) => { byId[r[C.id]] = i; byPath[(String(r[C.folder]) + '/' + String(r[C.file])).toLowerCase()] = i; });
+  let matched = 0, added = 0;
+  const dirty = {};
+  for (let k = 1; k < all.length; k++) {
+    const o = all[k];
+    const id = String(g(o, 'id') || ''), file = String(g(o, 'file') || ''), title = String(g(o, 'title') || '');
+    if (!title) continue;
+    let i = id && byId[id] !== undefined ? byId[id] : undefined;
+    if (i === undefined && file) i = byPath[(String(g(o, 'folder') || '') + '/' + file).toLowerCase()];
+    const base = file ? splitName_(file)[0] : '';
+    const real = !junk_(title) && title !== base; // the old row has real details, not just the file name
+    if (i !== undefined) {
+      const r = rows[i];
+      if (!real && r[C.status] !== 'pending') continue;
+      if (real) {
+        r[C.title] = title.slice(0, 200);
+        if (!junk_(g(o, 'code'))) r[C.code] = String(g(o, 'code')).slice(0, 40);
+        r[C.artist] = String(g(o, 'artist') || '').slice(0, 200);
+        r[C.key] = String(g(o, 'key') || '').slice(0, 20);
+        if (r[C.status] === 'pending') r[C.status] = 'ok';
+        dirty[i] = 1; matched++;
+      }
+    } else if (id && file && g(o, 'kind') && String(g(o, 'status')) !== 'deleted') {
+      // not in this sheet yet (same account): add it so the next update keeps it without reading the file
+      const r = new Array(HEAD.length).fill('');
+      for (const h of HEAD) if (O[h] !== undefined && O[h] >= 0) r[C[h]] = o[O[h]];
+      if (!r[C.status] || !real) r[C.status] = real ? 'ok' : (String(r[C.kind]) === 'midi' ? 'pending' : 'ok');
+      r[C.modified] = String(r[C.modified] instanceof Date ? r[C.modified].toISOString() : r[C.modified]);
+      byId[id] = rows.length; dirty[rows.length] = 1; rows.push(r); added++;
+    }
+  }
+  if (added) { cur.getRange(2, 1, rows.length, HEAD.length).setValues(rows); }
+  else if (matched) writeDirty_(cur, rows, dirty, HEAD.length, n);
+  if (added || matched) bumpStamp_();
+  let left = 0; for (const r of rows) if (r[C.status] === 'pending') left++;
+  return { ok: true, matched, added, total: all.length - 1, pending: left };
+}
+
 /* ---------------- guitar chords edited by users (sheet "Chords": one row per song) ---------------- */
 const CH_SHEET = 'Chords';
 function chSheet_() {
@@ -189,8 +257,8 @@ function onOpen() {
 /** กด Run ฟังก์ชันนี้ครั้งแรก เพื่อให้สิทธิ์และตรวจว่าเจอโฟลเดอร์เพลง */
 function setup() {
   sheet_();
-  const id = musicFolderId_();
-  const msg = 'พบโฟลเดอร์เพลงแล้ว (ID ' + id + ')\nขั้นต่อไป: Deploy เป็น Web app แล้วนำ URL ไปใส่ในเว็บแอป';
+  const roots = musicFolders_();
+  const msg = 'พบโฟลเดอร์เพลงแล้ว ' + roots.length + ' โฟลเดอร์: ' + roots.map((r) => r.name).join(', ') + '\nขั้นต่อไป: Deploy เป็น Web app แล้วนำ URL ไปใส่ในเว็บแอป';
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert(msg); } catch (e) { }
 }
@@ -235,22 +303,31 @@ function sheet_() {
 /* ---------------- Drive helpers (Drive API via UrlFetch, read-only) ---------------- */
 function auth_() { return { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }; }
 
-function musicFolderId_() {
+/** every song folder in MUSIC_FOLDER: [{id, name, path}] — the first keeps path '' (as before), the others are named by their folder */
+function musicFolders_() {
   const props = PropertiesService.getScriptProperties();
-  const cached = props.getProperty('folderId:' + MUSIC_FOLDER);
-  if (cached) return cached;
-  let id = null;
-  if (/^[\w-]{25,}$/.test(MUSIC_FOLDER)) id = MUSIC_FOLDER;
-  else {
-    const q = "name = '" + MUSIC_FOLDER.replace(/'/g, "\\'") + "' and mimeType = 'application/vnd.google-apps.folder' and trashed = false";
-    const res = driveJson_(DRIVE + '?q=' + encodeURIComponent(q) + '&fields=files(id,name,parents)&pageSize=20');
-    const files = res.files || [];
-    if (!files.length) throw new Error('ไม่พบโฟลเดอร์ "' + MUSIC_FOLDER + '" ใน Google Drive');
-    id = files[0].id;
-  }
-  props.setProperty('folderId:' + MUSIC_FOLDER, id);
-  return id;
+  const parts = String(MUSIC_FOLDER).split(',').map((x) => x.trim()).filter(Boolean);
+  return parts.map((part, i) => {
+    const key = 'folder2:' + part;
+    const cached = props.getProperty(key);
+    let f = cached ? JSON.parse(cached) : null;
+    if (!f) {
+      if (/^[\w-]{25,}$/.test(part)) {
+        const res = Drive.Files.get(part, { fields: 'id,name', supportsAllDrives: true });
+        f = { id: res.id, name: res.name };
+      } else {
+        const q = "name = '" + part.replace(/'/g, "\\'") + "' and mimeType = 'application/vnd.google-apps.folder' and trashed = false";
+        const res = Drive.Files.list({ q: q, fields: 'files(id,name)', pageSize: 20, supportsAllDrives: true, includeItemsFromAllDrives: true });
+        const files = res.files || [];
+        if (!files.length) throw new Error('ไม่พบโฟลเดอร์ "' + part + '" ใน Google Drive');
+        f = { id: files[0].id, name: files[0].name };
+      }
+      props.setProperty(key, JSON.stringify(f));
+    }
+    return { id: f.id, name: f.name, path: i === 0 ? '' : f.name };
+  });
 }
+function musicFolderId_() { return musicFolders_()[0].id; }
 
 function driveJson_(url) {
   const r = UrlFetchApp.fetch(url, { headers: auth_(), muteHttpExceptions: true });
@@ -337,11 +414,14 @@ function scanStep_(budgetMs, restart, serverMeta) {
     const oldCount = Math.max(0, sh.getLastRow() - 1), oldF = Math.max(0, fsh.getLastRow() - 1);
     let rows = oldCount ? sh.getRange(2, 1, oldCount, HEAD.length).getValues() : [];
     let folders = readAll_(fsh, F_HEAD.length);
-    const rootId = musicFolderId_();
+    const roots = musicFolders_();
     if (restart || (phase !== 'walk' && phase !== 'meta')) {
       gen++; props.setProperty('scanGen', String(gen)); phase = 'walk'; props.setProperty('scanPhase', phase);
-      if (!folders.some((f) => f[0] === rootId)) folders.push([rootId, '', '', -1, -1, 0, gen]);
-      folders.forEach((f) => { if (f[0] === rootId) f[6] = gen; });
+      for (const rt of roots) {
+        let f = folders.find((x) => x[0] === rt.id);
+        if (!f) { f = [rt.id, '', rt.path, -1, -1, 0, gen]; folders.push(f); }
+        f[1] = ''; if (f[2] !== rt.path) { f[2] = rt.path; f[3] = -1; } f[6] = gen; // path changed -> re-read its files
+      }
     }
     const dirty = {};
     let changedFolders = 0, skippedFolders = 0, visited = 0;
