@@ -47,7 +47,7 @@ class Deck {
     this.kind = null;
   }
   get time() {
-    if (this.kind === 'midi') return this.seq.currentHighResolutionTime ?? this.seq.currentTime;
+    if (this.kind === 'midi') return this.seq.currentTime; // audio clock; the app smooths it for display (the library's high-res time can run ahead and snap back on iPad)
     if (this.kind) return this.media.currentTime;
     return 0;
   }

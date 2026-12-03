@@ -9,7 +9,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.6.3';
+const APP_VERSION = '2.6.4';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -941,12 +941,25 @@ function toggleFull() {
 
 /* ---------------- render loop ---------------- */
 let pvCtx, seeking = false, loopId = 0;
+/* display time: smooth, and never moves backwards unless it is a real seek (> 1.5 s) or a new song */
+let sm = { key: null, out: 0, at: 0 };
+function smoothTime(raw, key, playing, rate) {
+  const now = performance.now();
+  if (key !== sm.key || !playing || !isFinite(raw)) { sm = { key, out: raw, at: now }; return raw; }
+  const pred = sm.out + ((now - sm.at) / 1000) * (rate || 1);
+  let out;
+  if (raw < sm.out - 1.5 || raw > pred + 1.5) out = raw; // seek / jump
+  else out = Math.max(sm.out, Math.min(pred + (raw - pred) * 0.15, raw + 0.12)); // follow the audio, never step back, never run far ahead
+  sm.out = out; sm.at = now;
+  return out;
+}
 function loop() {
   const id = ++loopId;
   const tick = () => {
     if (id !== loopId) return;
     const copy = isCopy();
-    const t = copy ? followTime() : engine.time;
+    const t = copy ? smoothTime(followTime(), 'f' + follow.uid, follow.base.playing, follow.base.rate)
+      : smoothTime(engine.time, engine.kind ? 'm' + playToken + (engine.d && engine.d.name) : null, engine.kind && !engine.paused, engine.rate);
     if (copy) syncFollowMedia();
     guitarTick();
     stage.draw(t, { loading: loadingMsg, recording: engine.recording, idleHint: be ? (coarse ? 'แตะเพลงเพื่อเข้าคิว' : 'เลือกเพลงแล้วกด Enter เพื่อเข้าคิว') : 'ยังไม่ได้เชื่อมต่อคลังเพลง' });
