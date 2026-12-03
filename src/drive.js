@@ -148,7 +148,7 @@ export class Backend {
           info = emkInfoFromBlock(await get(id, rg[0], rg[1] - 1), rg[0]);
         }
         const type = (info.TYPE || 'MIDI').toUpperCase();
-        return { id, code: info.CODE || '', title: info.TITLE || '', artist: info.ARTIST || '', key: info.KEY || '', status: type === 'MIDI' ? 'ok' : 'unsupported' };
+        return { id, code: /^[0\s.\-_]*$/.test(info.CODE || '') ? '' : info.CODE, title: /^[0\s.\-_]*$/.test(info.TITLE || '') ? '' : info.TITLE, artist: info.ARTIST || '', key: info.KEY || '', status: type === 'MIDI' ? 'ok' : 'unsupported' };
       }
       if (lyrId) return { id, ...lyrHeader(await get(lyrId, 0, 1023)), status: 'ok' };
       return { id, ...karHeader(await get(id, 0, Math.min(size || 65536, 65536) - 1)), status: 'ok' };

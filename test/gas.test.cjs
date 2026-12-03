@@ -47,6 +47,7 @@ const TMP = path.join(SRC_ROOT, '..', 'drive-inc');
     while (r.walking && g++ < 50) { r = JSON.parse(gas.doGet({ pin: '1234', a: 'scan' })); tot.visited += r.visited; tot.skipped += r.skippedFolders; tot.changed += r.changedFolders; }
     return { ...r, ...tot };
   };
+  const post0 = (b) => JSON.parse(gas.doPost(JSON.stringify({ pin: '1234', ...b })));
   const songsOf = (gas) => { const l = JSON.parse(gas.doGet({ pin: '1234', a: 'list' })); return { l, songs: l.songs.map((s) => Object.fromEntries(l.cols.map((c, i) => [c, s[i]]))) }; };
 
   let drive = makeDrive(TMP);
@@ -99,6 +100,13 @@ const TMP = path.join(SRC_ROOT, '..', 'drive-inc');
     row[8] = row[1].replace(/\.emk$/i, ''); row[9] = ''; row[14] = 'ok';
     r = scanWeb(gas); assert.strictEqual(r.pending, 1, 'filename-only EMK re-queued');
     await browserMeta(gas, drive); assert.strictEqual(row[8], 'ใจสั่งมาว่าฮักเจ้า'); console.log('re-read OK'); }
+  // 3c) CODE=0 / TITLE=000 from a file -> file name is used (and old rows are repaired on the next update)
+  { const row = gas.state().sheets.Songs.find((x) => x[3] === 'emk');
+    row[7] = '000'; row[8] = '0'; row[9] = 'ศิลปิน'; row[14] = 'ok';
+    r = scanWeb(gas); const base = row[1].replace(/\.emk$/i, '');
+    assert.strictEqual(row[7], base); assert.strictEqual(row[8], base); console.log('junk code repaired');
+    row[14] = 'pending'; post0({ a: 'meta', items: [{ id: row[0], code: '0', title: '00', artist: 'ก', status: 'ok' }] });
+    assert.strictEqual(row[7], base); assert.strictEqual(row[8], base); }
   // 4) delete a whole folder
   fs.rmSync(path.join(TMP, 'Karaoke/ใหม่'), { recursive: true });
   drive = makeDrive(TMP); gas.setDrive(drive);

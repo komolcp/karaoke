@@ -24,13 +24,15 @@ class Deck {
     this.gain = ctx.createGain();
     this.gain.connect(engine.musicGain);
     this.mediaSrc = ctx.createMediaElementSource(media);
-    this.st = new SoundTouchNode({ context: ctx });
-    this.mediaSrc.connect(this.st); this.st.connect(this.gain);
+    this.st = null;
+    if (engine.stReady) { try { this.st = new SoundTouchNode({ context: ctx }); } catch (e) { console.warn('soundtouch node', e); } }
+    if (this.st) { this.mediaSrc.connect(this.st); this.st.connect(this.gain); } else this.mediaSrc.connect(this.gain); // no key shift for audio files
     media.preservesPitch = false;
     media.addEventListener('ended', () => { if (this.kind && this.kind !== 'midi') engine._ended(this); });
   }
   async ensureSynth(buf) {
     if (this.synth) return;
+    if (!this.e.midiReady) throw new Error('เครื่องนี้เล่นเพลง MIDI ไม่ได้ (' + (this.e.midiError || 'ไม่รองรับ') + ')');
     this.synth = new WorkletSynthesizer(this.e.ctx);
     this.synth.connect(this.gain);
     await this.synth.soundBankManager.addSoundBank(buf, 'main');
@@ -63,9 +65,13 @@ export class Engine {
   }
 
   async init(soundfontBuf) {
+    // each step is allowed to fail on its own: audio files still play without MIDI, MIDI without key shift for audio
     const ctx = this.ctx = new AudioContext({ latencyHint: 'interactive' });
-    await ctx.audioWorklet.addModule('./vendor/spessasynth_processor.min.js');
-    await SoundTouchNode.register(ctx, './vendor/soundtouch-processor.js');
+    this.midiReady = false; this.stReady = false;
+    try { await ctx.audioWorklet.addModule('./vendor/spessasynth_processor.min.js'); this.midiReady = true; }
+    catch (e) { this.midiError = String((e && e.message) || e); console.error('midi worklet', e); }
+    try { await SoundTouchNode.register(ctx, './vendor/soundtouch-processor.js'); this.stReady = true; }
+    catch (e) { console.error('soundtouch', e); }
     this.musicGain = ctx.createGain();
     this.analyser = ctx.createAnalyser(); this.analyser.fftSize = 2048; this.analyser.smoothingTimeConstant = 0.6;
     this.musicGain.connect(this.analyser);
@@ -113,8 +119,9 @@ export class Engine {
     this.micBus.connect(this.monitor); this.monitor.connect(ctx.destination);
     this.setEcho(0.3);
 
-    await this.loadSoundfont(soundfontBuf);
+    if (soundfontBuf) await this.loadSoundfont(soundfontBuf);
   }
+  get sfReady() { return !!(this.decks && this.decks[0].synth); }
 
   async loadSoundfont(buf) {
     this.sfCopy = buf.byteLength <= SF_COPY_MAX ? buf.slice(0) : null;
@@ -149,7 +156,10 @@ export class Engine {
 
   /* ---------- play on a deck ---------- */
   async _midiOn(deck, song, startAt = 0) {
-    if (!deck.synth) await deck.ensureSynth(this.sfCopy.slice(0));
+    if (!deck.synth) {
+      if (!this.sfCopy) throw new Error(this.midiReady ? 'ชุดเสียง MIDI ยังโหลดไม่เสร็จ' : 'เครื่องนี้เล่นเพลง MIDI ไม่ได้ (' + (this.midiError || 'ไม่รองรับ') + ')');
+      await deck.ensureSynth(this.sfCopy.slice(0));
+    }
     deck.kind = 'midi';
     deck.vocalChannel = song.vocalChannel;
     const bin = song.midi.buffer.slice(song.midi.byteOffset, song.midi.byteOffset + song.midi.byteLength);
@@ -167,8 +177,7 @@ export class Engine {
     deck.media.muted = false;
     deck.media.src = url;
     deck.media.playbackRate = this.rate;
-    deck.st.playbackRate.value = this.rate;
-    deck.st.pitchSemitones.value = this.key;
+    if (deck.st) { deck.st.playbackRate.value = this.rate; deck.st.pitchSemitones.value = this.key; }
     if (startAt) { try { deck.media.currentTime = startAt; } catch { } }
     await deck.media.play();
   }
@@ -251,13 +260,13 @@ export class Engine {
         if (c % 16 === 9) continue; // drums
         try { chans[c].setSystemParameter('keyShift', this.key); } catch { }
       }
-    } else dk.st.pitchSemitones.value = this.key;
+    } else if (dk.st) dk.st.pitchSemitones.value = this.key;
   }
   setRate(r) {
     this.rate = Math.max(0.5, Math.min(1.5, Math.round(r * 100) / 100));
     const dk = this.d; if (!dk || !dk.kind) return;
     if (dk.kind === 'midi') dk.seq.playbackRate = this.rate;
-    else { dk.media.playbackRate = this.rate; dk.st.playbackRate.value = this.rate; }
+    else { dk.media.playbackRate = this.rate; if (dk.st) dk.st.playbackRate.value = this.rate; }
   }
   setMelody(on, vol) {
     if (on != null) this.melodyOn = on;

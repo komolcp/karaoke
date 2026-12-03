@@ -70,7 +70,7 @@ export async function localMeta(index, [id, ext, size, lyrId, file, folder]) {
         info = emkInfoFromBlock(buf.subarray(rg[0], rg[1]), rg[0]);
       }
       const type = (info.TYPE || 'MIDI').toUpperCase();
-      return { id, code: info.CODE || '', title: info.TITLE || '', artist: info.ARTIST || '', key: info.KEY || '', status: type === 'MIDI' ? 'ok' : 'unsupported' };
+      return { id, code: /^[0\s.\-_]*$/.test(info.CODE || '') ? '' : info.CODE, title: /^[0\s.\-_]*$/.test(info.TITLE || '') ? '' : info.TITLE, artist: info.ARTIST || '', key: info.KEY || '', status: type === 'MIDI' ? 'ok' : 'unsupported' };
     }
     if (lyrId) {
       const base = file.replace(/\.[^.]+$/, '');

@@ -8,7 +8,7 @@ const PIN = '1234';            // รหัสผ่านที่ต้อง�
 const MUSIC_FOLDER = 'Karaoke'; // ชื่อโฟลเดอร์เพลงใน My Drive หรือวาง ID ของโฟลเดอร์
 
 /* ============================================================ */
-const VERSION = '1.5';
+const VERSION = '1.6';
 const SHEET_NAME = 'Songs';
 const HEAD = ['id', 'file', 'folder', 'ext', 'kind', 'size', 'modified', 'code', 'title', 'artist', 'key', 'lyrId', 'curId', 'lrcId', 'status', 'parentId'];
 const FOLDER_SHEET = '_Folders';
@@ -459,10 +459,18 @@ function scanStep_(budgetMs, restart, serverMeta) {
   }
 }
 
-/** songs saved earlier with only the file name (their read failed): mark them to be read again */
+function junk_(v) { return /^[0\s.\-_]*$/.test(String(v)); }
+/** songs saved earlier with only the file name (their read failed): mark them to be read again.
+ *  Also repairs songs whose code/title came out as "0" / "000" from the file: use the file name instead. */
 function requeueRows_(rows, dirty) {
   let n = 0;
   rows.forEach((r, i) => {
+    if (r[C.kind] === 'midi' && r[C.file] && (junk_(r[C.code]) || junk_(r[C.title]))) {
+      const base = splitName_(String(r[C.file]))[0];
+      if (junk_(r[C.code])) r[C.code] = base;
+      if (junk_(r[C.title])) r[C.title] = base;
+      dirty[i] = 1;
+    }
     if (r[C.kind] !== 'midi' || r[C.status] !== 'ok' || String(r[C.artist])) return;
     if (r[C.ext] !== 'emk' && !r[C.lyrId]) return;
     const base = splitName_(String(r[C.file]))[0];
@@ -478,7 +486,7 @@ function requeue_() {
     const rows = readAll_(sh, HEAD.length);
     const dirty = {};
     const n = requeueRows_(rows, dirty);
-    if (n) { writeDirty_(sh, rows, dirty, HEAD.length, rows.length); bumpStamp_(); }
+    if (Object.keys(dirty).length) { writeDirty_(sh, rows, dirty, HEAD.length, rows.length); bumpStamp_(); }
     return { requeued: n };
   } finally { lock.releaseLock(); }
 }
@@ -510,8 +518,8 @@ function saveMeta_(items) {
     const i = at[it.id]; if (i === undefined) continue;
     const r = rows[i];
     if (r[C.status] !== 'pending') continue;
-    if (it.code) r[C.code] = String(it.code).slice(0, 40);
-    if (it.title) r[C.title] = String(it.title).slice(0, 200);
+    if (it.code && !junk_(it.code)) r[C.code] = String(it.code).slice(0, 40); // some EMK files carry CODE=0 / 000: keep the file name
+    if (it.title && !junk_(it.title)) r[C.title] = String(it.title).slice(0, 200);
     r[C.artist] = String(it.artist || '').slice(0, 200);
     r[C.key] = String(it.key || '').slice(0, 20);
     r[C.status] = it.status === 'unsupported' ? 'unsupported' : 'ok';

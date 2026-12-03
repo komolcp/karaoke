@@ -9,7 +9,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.6.2';
+const APP_VERSION = '2.6.3';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -563,6 +563,7 @@ async function playSong(s, opts = {}) {
   if (!xf) { engine.cancel(); stopFollow(); current = null; stage.setSong(null); loadingMsg = 'กำลังโหลด… ' + s.title; updateNowPlaying(s); }
   try {
     await engineReady;
+    await ensureEngine(s.kind);
     if (token !== playToken) return;
     const prog = (got, total) => { if (token === playToken && !xf) loadingMsg = total ? `กำลังโหลดจาก Drive… ${Math.round((got / total) * 100)}%` : `กำลังโหลดจาก Drive… ${fmtMB(got)}`; };
     const song = await loadSongData(s, prog);
@@ -1007,6 +1008,33 @@ async function openSettings() {
   $('settings').hidden = false;
 }
 
+let engineError = null, sfPromise = null;
+async function loadDefaultSf() {
+  if (!engine.decks || !engine.midiReady) return false;
+  for (let k = 0; k < 3; k++) {
+    try {
+      const buf = await fetchSoundfont();
+      await engine.loadSoundfont(buf);
+      sfLoaded = 'default';
+      return true;
+    } catch (e) {
+      console.error('soundfont', e);
+      if (k === 2) { toast('โหลดชุดเสียง MIDI ไม่สำเร็จ: ' + e.message + ' (จะลองใหม่เมื่อเล่นเพลง MIDI)', { err: true, ms: 8000 }); return false; }
+      await new Promise((r) => setTimeout(r, 3000 * (k + 1)));
+    }
+  }
+  return false;
+}
+/** before playing: make sure the engine (and for MIDI, the soundfont) is ready; retries what failed */
+async function ensureEngine(kind) {
+  if (!engine.decks) throw new Error('เครื่องเสียงยังไม่พร้อม: ' + (engineError || 'ไม่ทราบสาเหตุ') + ' – ลองรีเฟรชหน้าเว็บ');
+  if (kind !== 'midi' || engine.sfReady) return;
+  if (!engine.midiReady) throw new Error('เครื่องนี้เล่นเพลง MIDI ไม่ได้ (' + (engine.midiError || 'ไม่รองรับ') + ')');
+  loadingMsg = 'กำลังโหลดเสียงดนตรี…';
+  let ok = await sfPromise;
+  if (!ok && !engine.sfReady) { sfPromise = loadDefaultSf(); ok = await sfPromise; }
+  if (!engine.sfReady) throw new Error('ชุดเสียง MIDI ยังโหลดไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่');
+}
 async function fetchSoundfont() {
   const r = await fetch('GeneralUser-GS.sf2');
   if (!r.ok) throw new Error('โหลดชุดเสียงไม่ได้ (' + r.status + ')');
@@ -1538,6 +1566,11 @@ function wireMedley() {
   $('medShort').onchange = (e) => setMedley({ ...(isCopy() ? medleyView : medley), short: +e.target.value });
 }
 
+function applyEngineSettings() {
+  engine.setMusicVol(settings.musicVol); engine.setMicVol(settings.micVol); engine.setEcho(settings.echo);
+  engine.setMelody(settings.melodyOn, settings.melodyVol); engine.setMonitor(settings.monitorMic);
+  applyFx(fx, true);
+}
 /* ---------------- init ---------------- */
 async function init() {
   document.body.dataset.pane = 'lib';
@@ -1563,19 +1596,13 @@ async function init() {
     });
   } else showConnect();
 
-  loadingMsg = 'กำลังโหลดเสียงดนตรี…';
-  try {
-    await engine.init(await fetchSoundfont());
-    sfLoaded = 'default';
-  } catch (e) {
-    console.error(e);
-    toast('เตรียมเสียงไม่สำเร็จ: ' + e.message, { err: true, ms: 9000 });
-  }
+  // 1) audio engine first (MP3/MP4 can play right away), 2) the MIDI soundfont in the background, with retries
+  try { await engine.init(null); }
+  catch (e) { console.error(e); engineError = String(e.message || e); toast('เตรียมเครื่องเสียงไม่สำเร็จ: ' + engineError + ' (แตะจอแล้วลองเล่นใหม่)', { err: true, ms: 9000 }); }
   loadingMsg = null;
+  sfPromise = loadDefaultSf();
   engine.onEnded = onEnded;
-  engine.setMusicVol(settings.musicVol); engine.setMicVol(settings.micVol); engine.setEcho(settings.echo);
-  engine.setMelody(settings.melodyOn, settings.melodyVol); engine.setMonitor(settings.monitorMic);
-  applyFx(fx, true);
+  if (engine.decks) applyEngineSettings();
   engineReadyResolve();
   if (sfSel !== 'default') {
     const wanted = sfSel;
