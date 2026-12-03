@@ -10,7 +10,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.7.2';
+const APP_VERSION = '2.7.3';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -565,6 +565,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 const slim = (s) => ({ uid: s.uid || uid(), src: s.src || '', srcName: s.srcName || '', id: s.id, ext: s.ext, kind: s.kind, code: s.code, title: s.title, artist: s.artist, key: s.key, modified: s.modified, lyrId: s.lyrId, curId: s.curId, lrcId: s.lrcId, size: s.size });
 function saveQueue() { if (!isCopy()) LS.set('queue', queue.map(slim)); }
 function addToQueue(s, playNow = false, from = null, next = false) {
+  if (isCopy()) { act('add', { song: slim(s), now: !!playNow, next: !!next }); return; } // a Copy never keeps its own queue: send to the Master
   if (!s) return;
   const item = slim({ ...s, uid: null });
   if (playNow) { queue.unshift(item); renderQueue(); playNext(); return; }
@@ -1740,7 +1741,7 @@ function wire() {
     if (coarse) openSongMenu(s); else setSel(i, false);
   });
   $('vlist').addEventListener('contextmenu', (e) => { const r = e.target.closest('.vrow'); if (!r) return; e.preventDefault(); setSel(+r.dataset.i, false); openSongMenu(view[+r.dataset.i]); });
-  $('vlist').addEventListener('dblclick', (e) => { if (coarse) return; const r = e.target.closest('.vrow'); if (r) addToQueue(view[+r.dataset.i], e.ctrlKey); });
+  $('vlist').addEventListener('dblclick', (e) => { if (coarse) return; const r = e.target.closest('.vrow'); if (r) act('add', { song: slim(view[+r.dataset.i]), now: e.ctrlKey }); });
   $('tabs').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
     filter = b.dataset.f; [...$('tabs').children].forEach((x) => x.classList.toggle('on', x === b));
