@@ -32,6 +32,7 @@
   <div class="topbtns">
     <button id="roomChip" class="roomchip" title="ระบบห้อง">…</button>
     <button id="btnSettings" class="ghost" title="ตั้งค่า">⚙<span class="lbl"> ตั้งค่า</span></button>
+    <button id="btnQuit" class="ghost quit" title="ปิดโปรแกรม">⏻<span class="lbl"> ปิด</span></button>
   </div>
 </header>
 
@@ -366,6 +367,16 @@
       <label class="tn-auto"><input type="checkbox" id="tnAuto" checked> จับสายเอง (ปิดแล้วกดเลือกสาย)</label>
       <p class="hint" id="tnMsg">ดีดทีละสายใกล้ ๆ ไมโครโฟน · กดปุ่มสายค้างไว้เพื่อฟังเสียงอ้างอิง</p>
     </div>
+  </div>
+</div>
+
+<div id="quitScreen" hidden>
+  <div class="qs-box">
+    <div class="qs-ic">⏻</div>
+    <h2>ปิดโปรแกรมแล้ว</h2>
+    <p>หยุดเพลง ปิดไมค์ และออกจากห้องเรียบร้อย คิวเพลงยังเก็บไว้</p>
+    <p class="hint" id="qsHint">ปิดหน้าต่างนี้ได้เลย</p>
+    <button id="qsReopen" class="primary">เปิดโปรแกรมอีกครั้ง</button>
   </div>
 </div>
 

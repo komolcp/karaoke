@@ -9,7 +9,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.6.0';
+const APP_VERSION = '2.6.1';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -329,6 +329,30 @@ function wireTuner() {
   $('tnTuning').onchange = (e) => { save('tuning', e.target.value); renderTunerStrings(); };
   $('tnA4').onchange = (e) => { const v = Math.max(415, Math.min(466, +e.target.value || 440)); save('a4', v); e.target.value = v; renderTunerStrings(); };
   new MutationObserver(() => { if ($('tunerModal').hidden) closeTuner(); }).observe($('tunerModal'), { attributes: true, attributeFilter: ['hidden'] });
+}
+
+/* ---------------- quit ---------------- */
+async function quitApp() {
+  const copy = isCopy();
+  const others = room && room.members ? room.members.filter((m) => m.id !== room.id).length : 0;
+  const text = copy ? 'เครื่องนี้จะออกจากห้อง เครื่อง Master ยังเล่นเพลงต่อตามปกติ'
+    : (engine.kind ? 'เพลงที่กำลังเล่นจะหยุด' : 'ปิดเสียงและไมโครโฟน') + (others ? ` · เครื่อง Copy อีก ${others} เครื่องจะหยุดรอจนมีเครื่องกดรับสิทธิ์ Master` : '') + ' · คิวเพลงยังเก็บไว้ เปิดใหม่ได้ต่อ';
+  if (!(await ask('ปิดโปรแกรม?', text, { ok: 'ปิดโปรแกรม', danger: true }))) return;
+  try {
+    if (engine.recording) await finishRecording();
+    closeTuner();
+    if (!copy) { saveQueue(); stopAll(); } else stopFollow();
+    if (tv && !tv.closed) { tv.close(); tv = null; tvCtx = null; }
+    loopId++; // stop drawing
+    if (room) await Promise.race([room.close(), new Promise((r) => setTimeout(r, 1500))]);
+    engine.setMonitor(false);
+    try { await engine.ctx.suspend(); } catch { }
+  } catch (e) { console.warn('quit', e); }
+  window.close(); // works for the installed app window / a window opened by script
+  setTimeout(() => {
+    $('quitScreen').hidden = false;
+    $('qsHint').textContent = coarse ? 'ปัดแอปนี้ออกจากหน้าจอแอปที่เปิดอยู่ได้เลย' : 'ปิดแท็บนี้ได้เลย (กด Ctrl+W)';
+  }, 300);
 }
 
 /* ---------------- search + list ---------------- */
@@ -1645,6 +1669,8 @@ function wire() {
   $('btnRescan').onclick = () => { $('settings').hidden = true; rescan(); };
   $('btnPcImport').onclick = () => pcImport();
   wireGuitar(); wireTuner();
+  $('btnQuit').onclick = () => quitApp();
+  $('qsReopen').onclick = () => location.reload();
   $('btnReconnect').onclick = () => { $('settings').hidden = true; showConnect(); };
   $('btnConnect').onclick = async () => {
     const url = $('cUrl').value.trim() || DEFAULT_URL, pin = $('cPin').value.trim();
