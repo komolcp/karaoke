@@ -9,7 +9,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.6.1';
+const APP_VERSION = '2.6.2';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -158,6 +158,12 @@ function guitarTick() {
     if (!$('guitarModal').hidden) renderGuitarInfo();
   }
 }
+function guitarNote() {
+  const song = stage.song;
+  if (!settings.guitarOn) stage.showOsd('ปิดคอร์ดกีตาร์');
+  else if (song && song.kind !== 'midi') stage.showOsd('เพลงนี้ไม่ใช่ MIDI จึงยังไม่มีคอร์ด', 3500);
+  else stage.showOsd('แสดงคอร์ดกีตาร์');
+}
 function refreshGuitar() { gtSong = null; $('btnGuitar').classList.toggle('on', settings.guitarOn); }
 function renderGuitarInfo() {
   const sel = $('gtCapo'); const G = stage.guitar;
@@ -178,9 +184,12 @@ function renderGuitarInfo() {
   $('gtEdit').disabled = !(song && song.kind === 'midi' && song.beats);
 }
 function wireGuitar() {
-  $('btnGuitar').onclick = () => { renderGuitarInfo(); $('guitarModal').hidden = false; };
+  $('btnGuitar').onclick = () => {
+    if (!settings.guitarOn) { save('guitarOn', true); refreshGuitar(); guitarNote(); } // the button itself turns chords on
+    renderGuitarInfo(); $('guitarModal').hidden = false;
+  };
   $('btnGuitar').classList.toggle('on', settings.guitarOn);
-  $('gtOn').onchange = (e) => { save('guitarOn', e.target.checked); refreshGuitar(); stage.showOsd(settings.guitarOn ? 'แสดงคอร์ดกีตาร์' : 'ปิดคอร์ดกีตาร์'); };
+  $('gtOn').onchange = (e) => { save('guitarOn', e.target.checked); refreshGuitar(); guitarNote(); };
   $('gtCapo').onchange = (e) => { save('guitarCapo', e.target.value === 'auto' ? 'auto' : +e.target.value); };
   $('gtSimple').onchange = (e) => { save('guitarSimple', e.target.checked); refreshGuitar(); };
   $('gtDiagram').onchange = (e) => { save('guitarDiagram', e.target.checked); refreshGuitar(); };
