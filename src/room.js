@@ -158,7 +158,7 @@ export class Room {
   async rejoin(why) {
     if (this.rejoining) return;
     this.rejoining = true; this.lastRejoin = Date.now();
-    try { console.warn('[room] rejoin:', why); window.__karaoke && window.__karaoke.log.push([Date.now() % 100000, 'rejoin', why]); } catch { }
+    try { console.warn('[room] rejoin:', why); const L = window.__karaoke && window.__karaoke.log; if (L) { L.push([Date.now() % 100000, 'rejoin', why]); if (L.length > 200) L.shift(); } } catch { }
     try {
       if (this.tr.ensureSocket) this.tr.ensureSocket();
       const role = this.role, code = this.roomCode, term = this.term;
@@ -250,7 +250,7 @@ export class Room {
     if (!this.conn) return;
     try { const L = window.__karaoke && window.__karaoke.log; if (L && e !== 'tick') { L.push([Date.now() % 100000, 'out', e]); if (L.length > 200) L.shift(); } } catch { }
     const r = this.conn.send(e, { ...d, from: this.id, fromName: this.name });
-    if (r && r.then) r.then((x) => { if (x && x !== 'ok') { try { window.__karaoke.log.push([Date.now() % 100000, 'sendResult', e, String(x)]); } catch { } } });
+    if (r && r.then) r.then((x) => { if (x && x !== 'ok') { try { const L = window.__karaoke.log; L.push([Date.now() % 100000, 'sendResult', e, String(x)]); if (L.length > 200) L.shift(); } catch { } } });
   }
 
   /* ---- master side ---- */

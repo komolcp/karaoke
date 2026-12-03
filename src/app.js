@@ -10,7 +10,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.7.1';
+const APP_VERSION = '2.7.2';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -716,7 +716,7 @@ function stopAll() {
   playToken++; busy = false;
   engine.cancel(); stopFollow(); current = null; loadingMsg = null; stage.setSong(null);
   if (engine.recording) finishRecording();
-  keepAwake(false);
+  if (!wantAwake()) keepAwake(false);
   updateNowPlaying(null); renderList();
   room && room.stateChanged();
 }
@@ -952,13 +952,23 @@ async function startRoom() {
   renderRoom();
 }
 
-let wakeLock = null;
+let wakeLock = null, wakeBusy = false;
 async function keepAwake(on) {
+  if (wakeBusy) return; wakeBusy = true;
   try {
-    if (on && !wakeLock && navigator.wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => (wakeLock = null)); }
+    if (on && !wakeLock && navigator.wakeLock && document.visibilityState === 'visible') { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => (wakeLock = null)); }
     if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
-  } catch { }
+  } catch { } finally { wakeBusy = false; }
 }
+/* keep the screen on while it matters: playing, following a playing Master, or in a room with other devices
+   (an iPad that dims and locks stops the page, drops out of the room and the others wait for it) */
+function wantAwake() {
+  if (isCopy()) return true;
+  if (engine.kind && !engine.paused) return true;
+  return !!(room && room.members && room.members.length > 1);
+}
+setInterval(() => keepAwake(wantAwake()), 5000);
+document.addEventListener('pointerdown', () => { if (!wakeLock && wantAwake()) keepAwake(true); }, { passive: true }); // Safari may need a tap first
 
 /* ---------------- mic + recording ---------------- */
 let micOn = false;
@@ -1836,7 +1846,7 @@ function wire() {
   $('chkMonitor').onchange = (e) => { save('monitorMic', e.target.checked); engine.setMonitor(settings.monitorMic); };
   document.addEventListener('pointerdown', unlockMedia, { capture: true });
   document.addEventListener('keydown', unlockMedia, { capture: true, once: true });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && engine.kind) keepAwake(true); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wantAwake()) keepAwake(true); });
 }
 
 init();
