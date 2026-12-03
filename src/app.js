@@ -10,7 +10,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.7.3';
+const APP_VERSION = '2.7.4';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -864,13 +864,35 @@ function demote() {
 }
 
 /* ---------------- audio permission gate (Master started remotely before anyone tapped) ---------------- */
-function showAudioGate() { $('audioGate').hidden = false; }
+function showAudioGate() { $('audioGate').textContent = '🔊 แตะเพื่อเปิดเสียง'; $('audioGate').hidden = false; }
 async function openAudioGate() {
-  $('audioGate').hidden = true;
+  $('audioGate').hidden = true; audioGateShownAt = 0;
   try { await engine.resume(); } catch { }
   const m = $('media');
   if (engine.kind && engine.kind !== 'midi' && m.paused) m.play().catch(() => { });
 }
+
+/* ---------------- keep sound alive (iPad) ----------------
+   Safari stops the page's audio by itself (notification, Bluetooth headphones reconnecting, screen lock, another app's sound)
+   and does not start it again. While a song is playing: resume it at once; if Safari wants a tap, show the "tap for sound" button. */
+let audioGateShownAt = 0;
+try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { } // play even when the iPad is set to silent
+async function keepSoundAlive(why) {
+  const ctx = engine.ctx;
+  if (!ctx || isCopy() || !engine.kind || engine.paused) return;
+  if (ctx.state === 'running') { if (!$('audioGate').hidden && audioGateShownAt) { $('audioGate').hidden = true; audioGateShownAt = 0; } return; }
+  try { await ctx.resume(); } catch { }
+  await new Promise((r) => setTimeout(r, 400));
+  if (ctx.state !== 'running' && $('audioGate').hidden) {
+    $('audioGate').textContent = '🔊 เสียงถูกระบบหยุดไว้ – แตะเพื่อเปิดเสียงต่อ';
+    $('audioGate').hidden = false; audioGateShownAt = Date.now();
+    console.warn('[audio] context', ctx.state, why);
+  }
+  const m = $('media');
+  if (ctx.state === 'running' && engine.kind !== 'midi' && m.paused && !engine.paused) m.play().catch(() => { });
+}
+setInterval(() => keepSoundAlive('watch'), 2000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepSoundAlive('visible'); });
 
 /* ---------------- room UI ---------------- */
 function renderRoom() {
@@ -1710,6 +1732,7 @@ async function init() {
   loadingMsg = null;
   sfPromise = loadDefaultSf();
   engine.onEnded = onEnded;
+  if (engine.ctx) engine.ctx.addEventListener('statechange', () => keepSoundAlive('statechange'));
   if (engine.decks) applyEngineSettings();
   engineReadyResolve();
   if (sfSel !== 'default') {
