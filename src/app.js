@@ -1,3 +1,4 @@
+import { pickAndIndex, importFromPc } from './localimport.js';
 import { Engine, EQ_FREQS } from './engine.js';
 import { Stage, W, H } from './stage.js';
 import { Backend, LS, clearSongCache, storageInfo, getLibCache, setLibCache } from './drive.js';
@@ -6,7 +7,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.4.1';
+const APP_VERSION = '2.5.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -89,6 +90,28 @@ async function rescan() {
   } finally {
     $('scanStatus').textContent = ''; $('btnEmptyScan').disabled = false;
   }
+}
+
+async function pcImport() {
+  if (!be) return;
+  $('settings').hidden = true;
+  const btn = $('btnPcImport'); btn.disabled = true;
+  const say = (t) => ($('scanStatus').textContent = t);
+  try {
+    say('เลือกโฟลเดอร์เพลงในเครื่อง…');
+    const { index, count } = await pickAndIndex((n) => say(`กำลังรวบรวมไฟล์ในเครื่อง… ${n.toLocaleString()} ไฟล์`));
+    if (!count) throw new Error('ไม่พบไฟล์ EMK / MIDI / KAR ในโฟลเดอร์ที่เลือก');
+    const t0 = Date.now();
+    const r = await importFromPc(be, index, (p) => say(
+      p.phase === 'list' ? `กำลังดึงรายการเพลงที่ยังไม่มีชื่อ… ${p.got.toLocaleString()} / ${p.total.toLocaleString()}`
+        : `${p.phase === 'save' ? 'กำลังบันทึกลงชีต…' : 'กำลังอ่านไฟล์ในเครื่อง…'} ${p.read.toLocaleString()} / ${p.total.toLocaleString()} · บันทึกแล้ว ${p.saved.toLocaleString()}${p.notfound + p.size ? ` · ไม่พบในเครื่อง ${(p.notfound + p.size).toLocaleString()}` : ''}`));
+    await loadLibrary(true);
+    const min = Math.max(1, Math.round((Date.now() - t0) / 60000));
+    toast(r.total ? `อ่านจาก PC เสร็จใน ~${min} นาที: บันทึก ${r.saved.toLocaleString()} เพลง` + (r.notfound + r.size ? ` · ไม่พบในเครื่อง/ขนาดไม่ตรง ${(r.notfound + r.size).toLocaleString()} (จะอ่านจาก Drive เมื่อกดอัปเดตรายชื่อเพลง)` : '') : 'ไม่มีเพลงที่ต้องอ่านข้อมูลแล้ว', { ms: 12000 });
+  } catch (e) {
+    if (e && e.name === 'AbortError') toast('ยกเลิกการเลือกโฟลเดอร์');
+    else toast('อ่านจาก PC ไม่สำเร็จ: ' + e.message, { err: true, ms: 9000 });
+  } finally { say(''); btn.disabled = false; }
 }
 
 /* ---------------- search + list ---------------- */
@@ -1402,6 +1425,7 @@ function wire() {
   for (const id of ['settings', 'songMenu', 'roomModal', 'qMenu', 'plPick', 'eqModal', 'mixerModal', 'medleyModal']) $(id).addEventListener('click', (e) => { if (e.target.id === id || e.target.dataset.close != null) $(id).hidden = true; });
   $('btnEmptyScan').onclick = () => rescan();
   $('btnRescan').onclick = () => { $('settings').hidden = true; rescan(); };
+  $('btnPcImport').onclick = () => pcImport();
   $('btnReconnect').onclick = () => { $('settings').hidden = true; showConnect(); };
   $('btnConnect').onclick = async () => {
     const url = $('cUrl').value.trim() || DEFAULT_URL, pin = $('cPin').value.trim();

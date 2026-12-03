@@ -8,7 +8,7 @@ const PIN = '1234';            // รหัสผ่านที่ต้อง�
 const MUSIC_FOLDER = 'Karaoke'; // ชื่อโฟลเดอร์เพลงใน My Drive หรือวาง ID ของโฟลเดอร์
 
 /* ============================================================ */
-const VERSION = '1.3';
+const VERSION = '1.4';
 const SHEET_NAME = 'Songs';
 const HEAD = ['id', 'file', 'folder', 'ext', 'kind', 'size', 'modified', 'code', 'title', 'artist', 'key', 'lyrId', 'curId', 'lrcId', 'status', 'parentId'];
 const FOLDER_SHEET = '_Folders';
@@ -34,7 +34,8 @@ function doGet(e) {
     else if (a === 'token') out = { token: ScriptApp.getOAuthToken(), ttl: 3000 };
     else if (a === 'list') out = listSongs_(p.since);
     else if (a === 'scan') out = scanStep_(20 * 1000, p.restart === '1', false);
-    else if (a === 'pending') out = pendingMeta_(Number(p.limit) || 300);
+    else if (a === 'pending') out = pendingMeta_(Number(p.limit) || 300, Number(p.offset) || 0);
+    else if (a === 'requeue') out = requeue_();
     else if (a === 'playlists') out = getPlaylists_();
     else throw new Error('ไม่รู้จักคำสั่ง ' + a);
   } catch (err) {
@@ -51,7 +52,7 @@ function doPost(e) {
     const b = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     if (String(b.pin || '') !== String(PIN)) throw new Error('รหัสผ่านไม่ถูกต้อง');
     const lock = LockService.getScriptLock();
-    if (!lock.tryLock(15000)) throw new Error('ระบบไม่ว่าง ลองใหม่อีกครั้ง');
+    if (!lock.tryLock(30000)) throw new Error('ระบบไม่ว่าง ลองใหม่อีกครั้ง');
     try {
       if (b.a === 'plSet') out = setPlaylist_(String(b.name || '').trim(), b.items || [], String(b.by || ''));
       else if (b.a === 'plDelete') out = deletePlaylist_(String(b.name || ''));
@@ -313,15 +314,7 @@ function scanStep_(budgetMs, restart, serverMeta) {
     }
     const dirty = {};
     let changedFolders = 0, skippedFolders = 0, visited = 0;
-    if (restart) {
-      // songs saved earlier with only the file name (the read failed): read their details again
-      rows.forEach((r, i) => {
-        if (r[C.kind] !== 'midi' || r[C.status] !== 'ok' || String(r[C.artist])) return;
-        if (r[C.ext] !== 'emk' && !r[C.lyrId]) return;
-        const base = splitName_(String(r[C.file]))[0];
-        if (String(r[C.title]) === base) { r[C.status] = 'pending'; dirty[i] = 1; }
-      });
-    }
+    if (restart) requeueRows_(rows, dirty);
     if (phase === 'walk') {
       const byId = {}, byParent = {};
       rows.forEach((r, i) => { if (r[C.id]) { byId[r[C.id]] = i; (byParent[r[C.parentId]] = byParent[r[C.parentId]] || []).push(i); } });
@@ -435,16 +428,41 @@ function scanStep_(budgetMs, restart, serverMeta) {
   }
 }
 
-/** pending songs whose metadata the web app should read */
-function pendingMeta_(limit) {
+/** songs saved earlier with only the file name (their read failed): mark them to be read again */
+function requeueRows_(rows, dirty) {
+  let n = 0;
+  rows.forEach((r, i) => {
+    if (r[C.kind] !== 'midi' || r[C.status] !== 'ok' || String(r[C.artist])) return;
+    if (r[C.ext] !== 'emk' && !r[C.lyrId]) return;
+    const base = splitName_(String(r[C.file]))[0];
+    if (String(r[C.title]) === base) { r[C.status] = 'pending'; dirty[i] = 1; n++; }
+  });
+  return n;
+}
+function requeue_() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) throw new Error('ระบบไม่ว่าง ลองใหม่อีกครั้ง');
+  try {
+    const sh = sheet_();
+    const rows = readAll_(sh, HEAD.length);
+    const dirty = {};
+    const n = requeueRows_(rows, dirty);
+    if (n) { writeDirty_(sh, rows, dirty, HEAD.length, rows.length); bumpStamp_(); }
+    return { requeued: n };
+  } finally { lock.releaseLock(); }
+}
+
+/** pending songs whose metadata the web app should read: [id, ext, size, lyrId, file, folder] */
+function pendingMeta_(limit, offset) {
   const sh = sheet_();
   const rows = readAll_(sh, HEAD.length);
   const items = [];
   let total = 0;
+  limit = Math.min(limit, 25000);
   for (const r of rows) {
     if (r[C.status] !== 'pending') continue;
+    if (total >= offset && items.length < limit) items.push([r[C.id], r[C.ext], Number(r[C.size]) || 0, r[C.lyrId] || '', r[C.file], String(r[C.folder])]);
     total++;
-    if (items.length < limit) items.push([r[C.id], r[C.ext], Number(r[C.size]) || 0, r[C.lyrId] || '', r[C.file]]);
   }
   return { items, total };
 }
@@ -468,7 +486,13 @@ function saveMeta_(items) {
     r[C.status] = it.status === 'unsupported' ? 'unsupported' : 'ok';
     dirty[i] = 1; saved++;
   }
-  writeDirty_(sh, rows, dirty, HEAD.length, n);
+  const idx = Object.keys(dirty).map(Number).sort((a, b) => a - b);
+  let runs = 0; for (let k = 0; k < idx.length; k++) if (k === 0 || idx[k] !== idx[k - 1] + 1) runs++;
+  if (runs > 150) {
+    // big batch (e.g. from the PC import): write just the changed columns, top to bottom
+    sh.getRange(2, C.code + 1, n, 4).setValues(rows.map((r) => [r[C.code], r[C.title], r[C.artist], r[C.key]]));
+    sh.getRange(2, C.status + 1, n, 1).setValues(rows.map((r) => [r[C.status]]));
+  } else writeDirty_(sh, rows, dirty, HEAD.length, n);
   if (saved) bumpStamp_();
   let left = 0; for (const r of rows) if (r[C.status] === 'pending') left++;
   if (!left) PropertiesService.getScriptProperties().setProperty('scanPhase', 'done');
