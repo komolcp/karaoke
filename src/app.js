@@ -1,4 +1,6 @@
 import { pickAndIndex, importFromPc } from './localimport.js';
+import { detectChords, chordName, namesFor, parseChord, chordsToText, chordsFromText, bestCapo, shown } from './chords.js';
+import { TUNINGS, detectPitch, nearestString, noteName, midiToHz, hzToMidi } from './tuner.js';
 import { Engine, EQ_FREQS } from './engine.js';
 import { Stage, W, H } from './stage.js';
 import { Backend, LS, clearSongCache, storageInfo, getLibCache, setLibCache } from './drive.js';
@@ -7,7 +9,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.5.0';
+const APP_VERSION = '2.6.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -20,6 +22,8 @@ const settings = {
   theme: LS.get('theme', 'blue'), autoNext: LS.get('autoNext', true), melodyOn: LS.get('melodyOn', true), melodyVol: 0.6,
   musicVol: LS.get('musicVol', 0.85), micVol: LS.get('micVol', 0.8), echo: LS.get('echo', 0.3), monitorMic: LS.get('monitorMic', false),
   micDevice: LS.get('micDevice', ''),
+  guitarOn: LS.get('guitarOn', false), guitarCapo: LS.get('guitarCapo', 'auto'), guitarSimple: LS.get('guitarSimple', false), guitarDiagram: LS.get('guitarDiagram', true),
+  tuning: LS.get('tuning', 'std'), a4: LS.get('a4', 440),
 };
 const save = (k, v) => { settings[k] = v; LS.set(k, v); };
 
@@ -112,6 +116,219 @@ async function pcImport() {
     if (e && e.name === 'AbortError') toast('ยกเลิกการเลือกโฟลเดอร์');
     else toast('อ่านจาก PC ไม่สำเร็จ: ' + e.message, { err: true, ms: 9000 });
   } finally { say(''); btn.disabled = false; }
+}
+
+/* ---------------- guitar chords ---------------- */
+let gtSong = null, gtSaved = new Map();
+const NAMES_ROOT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+function songChords(song) {
+  if (!song._chordAuto) { const r = detectChords(song); song._chordAuto = r.chords; song._chordKey = r.key; }
+  return song._chordEdit || song._chordAuto;
+}
+async function fetchSavedChords(song) {
+  if (!be || !song.id || gtSaved.has(song.id)) { if (gtSaved.has(song.id)) applySaved(song, gtSaved.get(song.id)); return; }
+  try { const j = await be.call('chords', { id: song.id }); gtSaved.set(song.id, j); applySaved(song, j); }
+  catch (e) { gtSaved.set(song.id, { chords: '' }); }
+}
+function applySaved(song, j) {
+  song._chordEdit = j && j.chords ? chordsFromText(j.chords) : null; song._chordBy = j && j.chords ? j.by : '';
+  if (gtSong === song) { gtSong = null; } // rebuild on next frame
+}
+function guitarTick() {
+  const song = stage.song;
+  if (!settings.guitarOn || !song || song.kind !== 'midi' || !song.beats) { stage.guitar = null; gtSong = null; return; }
+  if (gtSong !== song) {
+    gtSong = song;
+    const chords = songChords(song);
+    if (!song._chordFetched) { song._chordFetched = true; fetchSavedChords(song); }
+    const B = song.beats;
+    stage.guitar = {
+      chords, times: chords.map((c) => (B[c.b] ? B[c.b].t : 1e9)), shift: null, capo: 0, simple: settings.guitarSimple, diagrams: settings.guitarDiagram, names: null,
+      beatsTo: (time, ni) => { const c = chords[ni]; if (!c) return null; let k = 0; for (let b = c.b - 1; b >= 0 && B[b].t > time; b--) k++; return k + 1; },
+    };
+    if (!$('guitarModal').hidden) renderGuitarInfo();
+  }
+  const G = stage.guitar, shift = shownKey;
+  if (G.shift !== shift || G.capoSel !== settings.guitarCapo) {
+    G.shift = shift; G.capoSel = settings.guitarCapo;
+    G.autoCapo = bestCapo(G.chords, shift);
+    G.capo = settings.guitarCapo === 'auto' ? G.autoCapo : +settings.guitarCapo;
+    const k = song._chordKey; // spelling follows the key the guitarist fingers
+    G.names = k ? namesFor(NAMES_ROOT[(((k.r + shift - G.capo) % 12) + 12) % 12] + (k.minor ? 'm' : '')) : undefined;
+    if (!$('guitarModal').hidden) renderGuitarInfo();
+  }
+}
+function refreshGuitar() { gtSong = null; $('btnGuitar').classList.toggle('on', settings.guitarOn); }
+function renderGuitarInfo() {
+  const sel = $('gtCapo'); const G = stage.guitar;
+  const auto = G ? G.autoCapo : null;
+  sel.innerHTML = `<option value="auto">อัตโนมัติ${auto != null ? ' (แนะนำ ' + auto + ')' : ''}</option>` + Array.from({ length: 8 }, (_, i) => `<option value="${i}">${i ? 'คาโป้ ' + i : 'ไม่ใส่คาโป้'}</option>`).join('');
+  sel.value = String(settings.guitarCapo);
+  $('gtOn').checked = settings.guitarOn; $('gtSimple').checked = settings.guitarSimple; $('gtDiagram').checked = settings.guitarDiagram;
+  const song = stage.song;
+  let info = 'ยังไม่ได้เล่นเพลง MIDI';
+  if (song && song.kind === 'midi' && song.beats) {
+    songChords(song);
+    const k = song._chordKey, shift = shownKey;
+    const real = k ? NAMES_ROOT[(((k.r + shift) % 12) + 12) % 12] + (k.minor ? 'm' : '') : '?';
+    info = `คีย์ที่ได้ยิน ${real}` + (G && G.capo ? ` · ใส่คาโป้ ${G.capo} จับแบบคีย์ ${chordName(shown({ r: k.r, q: k.minor ? 'm' : '' }, shift, G.capo, false), G.names)}` : '') +
+      ` · คอร์ดจาก: ${song._chordEdit ? 'แก้โดย ' + (song._chordBy || 'ผู้ใช้') : 'วิเคราะห์อัตโนมัติ'}`;
+  } else if (song) info = 'เพลงนี้ไม่ใช่ MIDI จึงยังไม่มีคอร์ด';
+  $('gtInfo').textContent = info;
+  $('gtEdit').disabled = !(song && song.kind === 'midi' && song.beats);
+}
+function wireGuitar() {
+  $('btnGuitar').onclick = () => { renderGuitarInfo(); $('guitarModal').hidden = false; };
+  $('btnGuitar').classList.toggle('on', settings.guitarOn);
+  $('gtOn').onchange = (e) => { save('guitarOn', e.target.checked); refreshGuitar(); stage.showOsd(settings.guitarOn ? 'แสดงคอร์ดกีตาร์' : 'ปิดคอร์ดกีตาร์'); };
+  $('gtCapo').onchange = (e) => { save('guitarCapo', e.target.value === 'auto' ? 'auto' : +e.target.value); };
+  $('gtSimple').onchange = (e) => { save('guitarSimple', e.target.checked); refreshGuitar(); };
+  $('gtDiagram').onchange = (e) => { save('guitarDiagram', e.target.checked); refreshGuitar(); };
+  $('gtEdit').onclick = () => { $('guitarModal').hidden = true; openChordEditor(); };
+  $('gtTuner').onclick = () => { $('guitarModal').hidden = true; openTuner(); };
+  $('btnTuner').onclick = () => openTuner();
+  $('ceSave').onclick = () => saveChordEdit(false);
+  $('ceAuto').onclick = () => saveChordEdit(true);
+}
+
+/* chord editor: one box per beat; a box holds a chord only where the chord changes (original key of the file) */
+let ceSong = null, ceTimer = 0;
+function openChordEditor() {
+  const song = stage.song; if (!song || !song.beats) return;
+  ceSong = song;
+  const chords = songChords(song), B = song.beats;
+  const k = song._chordKey; const names = k ? namesFor(NAMES_ROOT[k.r] + (k.minor ? 'm' : '')) : undefined;
+  const at = new Map(chords.map((c) => [c.b, c]));
+  $('ceTitle').textContent = song.title || '';
+  $('ceHint').textContent = `พิมพ์คอร์ดในช่องจังหวะที่เปลี่ยนคอร์ด (เช่น Am, G7, F#m, Bbmaj7, - = ไม่มีคอร์ด) ช่องว่างคือใช้คอร์ดเดิมต่อ · คอร์ดตามคีย์ต้นฉบับของไฟล์ (${k ? NAMES_ROOT[k.r] + (k.minor ? 'm' : '') : '?'}) เมื่อปรับ KEY จอจะเลื่อนให้เอง · กด ▶ เพื่อไปฟังห้องนั้น`;
+  const box = $('ceBars'); box.innerHTML = '';
+  let cur = null, bar = null, row = null;
+  B.forEach((bt, i) => {
+    if (bt.bar !== bar) {
+      bar = bt.bar; row = document.createElement('div'); row.className = 'ce-bar'; row.dataset.t = bt.t;
+      const go = document.createElement('button'); go.textContent = '▶'; go.title = 'ไปที่ห้องนี้'; go.onclick = () => act('seek', { t: Math.max(0, bt.t - 0.05) });
+      const lb = document.createElement('b'); lb.textContent = bar;
+      row.append(go, lb); box.append(row);
+    }
+    const inp = document.createElement('input'); inp.dataset.b = i;
+    const c = at.get(i);
+    if (c) { inp.value = c.r < 0 ? '-' : chordName(c, names); cur = c; } else inp.placeholder = cur && cur.r >= 0 ? chordName(cur, names) : '·';
+    inp.oninput = () => inp.classList.toggle('bad', !!inp.value.trim() && !parseChord(inp.value));
+    row.append(inp);
+  });
+  $('chordEdit').hidden = false;
+  clearInterval(ceTimer);
+  ceTimer = setInterval(() => {
+    if ($('chordEdit').hidden) { clearInterval(ceTimer); return; }
+    const t = isCopy() ? followTime() : engine.time; let now = null;
+    for (const r of box.children) { if (+r.dataset.t <= t) now = r; else break; }
+    for (const r of box.querySelectorAll('.ce-bar.now')) if (r !== now) r.classList.remove('now');
+    if (now && !now.classList.contains('now')) { now.classList.add('now'); if (!box.matches(':focus-within')) now.scrollIntoView({ block: 'nearest' }); }
+  }, 300);
+  const nowRow = [...box.children].reverse().find((r) => +r.dataset.t <= (isCopy() ? followTime() : engine.time));
+  if (nowRow) nowRow.scrollIntoView({ block: 'center' });
+}
+async function saveChordEdit(useAuto) {
+  const song = ceSong; if (!song || !be) return;
+  let list = [];
+  if (!useAuto) {
+    const bad = $('ceBars').querySelector('input.bad');
+    if (bad) { bad.focus(); toast('มีชื่อคอร์ดที่อ่านไม่ออก (ช่องสีแดง)', { err: true }); return; }
+    for (const inp of $('ceBars').querySelectorAll('input')) if (inp.value.trim()) list.push({ b: +inp.dataset.b, ...parseChord(inp.value) });
+    if (!list.length) { toast('ยังไม่มีคอร์ด', { err: true }); return; }
+  }
+  const btns = [$('ceSave'), $('ceAuto')]; btns.forEach((b) => (b.disabled = true));
+  try {
+    await be.post('chordSet', { id: song.id, chords: useAuto ? '' : chordsToText(list), title: song.title || '', by: LS.get('deviceName', '') || 'ผู้ใช้' });
+    const j = { chords: useAuto ? '' : chordsToText(list), by: LS.get('deviceName', '') };
+    gtSaved.set(song.id, j); applySaved(song, j); refreshGuitar();
+    $('chordEdit').hidden = true;
+    toast(useAuto ? 'กลับไปใช้คอร์ดอัตโนมัติแล้ว' : 'บันทึกคอร์ดแล้ว เครื่องอื่นจะเห็นเมื่อเปิดเพลงนี้');
+  } catch (e) {
+    toast(/ไม่รู้จักคำสั่ง/.test(e.message) ? 'ต้องอัปเดตโค้ด Apps Script เป็นเวอร์ชัน 1.5 ก่อน จึงจะบันทึกคอร์ดได้' : 'บันทึกคอร์ดไม่สำเร็จ: ' + e.message, { err: true, ms: 8000 });
+  } finally { btns.forEach((b) => (b.disabled = false)); }
+}
+
+/* tuner */
+let tn = null;
+function tuningNotes() { return (TUNINGS[settings.tuning] || TUNINGS.std).notes; }
+function renderTunerStrings() {
+  const el = $('tnStrings'); el.innerHTML = '';
+  tuningNotes().forEach((m, i) => {
+    const b = document.createElement('button'); b.textContent = noteName(m).replace(/\d+$/, '') + (6 - i); b.dataset.i = i;
+    b.title = 'สาย ' + (6 - i) + ' · ' + noteName(m) + ' · ' + midiToHz(m, settings.a4).toFixed(1) + ' Hz';
+    b.onclick = () => { if (tn) tn.pick = i; if (!$('tnAuto').checked) [...el.children].forEach((x) => x.classList.toggle('hit', x === b)); refTone(m); };
+    el.append(b);
+  });
+}
+function refTone(m) {
+  if (!tn || !tn.ctx) return;
+  const c = tn.ctx, t = c.currentTime, f = midiToHz(m, settings.a4);
+  const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 2.2);
+  const lp = c.createBiquadFilter(); lp.frequency.value = 2500;
+  for (const [mul, v] of [[1, 1], [2, 0.5], [3, 0.25]]) { const o = c.createOscillator(); o.type = 'triangle'; o.frequency.value = f * mul; const og = c.createGain(); og.gain.value = v; o.connect(og).connect(lp); o.start(t); o.stop(t + 2.3); }
+  lp.connect(g).connect(c.destination);
+}
+async function openTuner() {
+  $('tunerModal').hidden = false;
+  const sel = $('tnTuning');
+  sel.innerHTML = Object.entries(TUNINGS).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join('');
+  sel.value = settings.tuning; $('tnA4').value = settings.a4;
+  renderTunerStrings();
+  if (tn) return;
+  tn = { ctx: null, stream: null, raf: 0, pick: -1, hist: [], monitorWas: settings.monitorMic };
+  if (settings.monitorMic) engine.setMonitor(false); // keep the singing mic quiet while tuning
+  try {
+    tn.ctx = new AudioContext();
+    tn.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, deviceId: settings.micDevice ? { ideal: settings.micDevice } : undefined } });
+    if (!tn) return;
+    const src = tn.ctx.createMediaStreamSource(tn.stream), an = tn.ctx.createAnalyser(); an.fftSize = 4096; src.connect(an);
+    const buf = new Float32Array(an.fftSize);
+    let last = 0;
+    const step = (now) => {
+      if (!tn) return;
+      tn.raf = requestAnimationFrame(step);
+      if (now - last < 70) return; last = now;
+      an.getFloatTimeDomainData(buf);
+      showPitch(detectPitch(buf, tn.ctx.sampleRate));
+    };
+    tn.raf = requestAnimationFrame(step);
+    $('tnMsg').textContent = 'ดีดทีละสายใกล้ ๆ ไมโครโฟน · กดปุ่มสายเพื่อฟังเสียงอ้างอิง';
+  } catch (e) {
+    $('tnMsg').textContent = 'เปิดไมโครโฟนไม่ได้: ' + (e.message || e) + ' (อนุญาตไมโครโฟนให้เว็บนี้ก่อน)';
+  }
+}
+function showPitch(r) {
+  const needle = $('tnNeedle');
+  if (!r) { tn.hist = []; return; }
+  tn.hist.push(r.hz); if (tn.hist.length > 5) tn.hist.shift();
+  const hz = [...tn.hist].sort((a, b) => a - b)[tn.hist.length >> 1];
+  const notes = tuningNotes();
+  let i, cents;
+  if ($('tnAuto').checked || tn.pick < 0) ({ i, cents } = nearestString(hz, notes, settings.a4));
+  else { i = tn.pick; cents = (hzToMidi(hz, settings.a4) - notes[i]) * 100; }
+  const target = notes[i];
+  const show = Math.abs(cents) > 300 ? Math.round(hzToMidi(hz, settings.a4)) : target; // far off: name the note actually heard
+  const c = Math.abs(cents) > 300 ? (hzToMidi(hz, settings.a4) - show) * 100 : cents;
+  const ok = Math.abs(c) <= 4;
+  needle.style.transform = `rotate(${Math.max(-50, Math.min(50, c)) * 1.3}deg)`; needle.classList.toggle('ok', ok);
+  $('tnNote').textContent = noteName(show);
+  $('tnCents').textContent = ok ? '✓ ตรงแล้ว' : (c > 0 ? 'สูงไป +' : 'ต่ำไป ') + Math.round(c);
+  $('tnHz').textContent = hz.toFixed(1) + ' Hz';
+  [...$('tnStrings').children].forEach((b, k) => { b.classList.toggle('hit', k === i && !ok); b.classList.toggle('ok', k === i && ok); });
+}
+function closeTuner() {
+  if (!tn) return;
+  cancelAnimationFrame(tn.raf);
+  if (tn.stream) tn.stream.getTracks().forEach((t) => t.stop());
+  if (tn.ctx) tn.ctx.close().catch(() => { });
+  if (tn.monitorWas) engine.setMonitor(settings.monitorMic);
+  tn = null;
+}
+function wireTuner() {
+  $('tnTuning').onchange = (e) => { save('tuning', e.target.value); renderTunerStrings(); };
+  $('tnA4').onchange = (e) => { const v = Math.max(415, Math.min(466, +e.target.value || 440)); save('a4', v); e.target.value = v; renderTunerStrings(); };
+  new MutationObserver(() => { if ($('tunerModal').hidden) closeTuner(); }).observe($('tunerModal'), { attributes: true, attributeFilter: ['hidden'] });
 }
 
 /* ---------------- search + list ---------------- */
@@ -611,7 +828,7 @@ async function startRoom() {
     onOther: (e) => { if (e === 'pl') loadPlaylists(true); },
     onCmdFailed: () => toast('ส่งคำสั่งถึงเครื่อง Master ไม่สำเร็จ กำลังเชื่อมต่อใหม่… ลองกดอีกครั้ง', { err: true, ms: 5000 }),
   });
-  window.__karaoke = { engine, get medley() { return medley; }, room, act, snapshot, get queue() { return queue; }, get follow() { return follow; }, get current() { return current; }, log: [] };
+  window.__karaoke = { engine, stage, get medley() { return medley; }, room, act, snapshot, get queue() { return queue; }, get follow() { return follow; }, get current() { return current; }, log: [] };
   renderRoom();
   try { await room.start(); }
   catch (e) { toast('ระบบห้องใช้ไม่ได้ตอนนี้ – ใช้งานเครื่องเดียวได้ตามปกติ (' + e.message + ')', { err: true, ms: 7000 }); }
@@ -697,6 +914,7 @@ function loop() {
     const copy = isCopy();
     const t = copy ? followTime() : engine.time;
     if (copy) syncFollowMedia();
+    guitarTick();
     stage.draw(t, { loading: loadingMsg, recording: engine.recording, idleHint: be ? (coarse ? 'แตะเพลงเพื่อเข้าคิว' : 'เลือกเพลงแล้วกด Enter เพื่อเข้าคิว') : 'ยังไม่ได้เชื่อมต่อคลังเพลง' });
     pvCtx.drawImage(stage.canvas, 0, 0, pvCtx.canvas.width, pvCtx.canvas.height);
     if (tvCtx) tvCtx.drawImage(stage.canvas, 0, 0, W, H);
@@ -1422,10 +1640,11 @@ function wire() {
   vol('micVol', 'micVol', (v) => { engine.setMicVol(v); $('micVolV').textContent = Math.round(v * 100) + '%'; });
   vol('echo', 'echo', (v) => engine.setEcho(v));
   $('btnSettings').onclick = openSettings;
-  for (const id of ['settings', 'songMenu', 'roomModal', 'qMenu', 'plPick', 'eqModal', 'mixerModal', 'medleyModal']) $(id).addEventListener('click', (e) => { if (e.target.id === id || e.target.dataset.close != null) $(id).hidden = true; });
+  for (const id of ['settings', 'songMenu', 'roomModal', 'qMenu', 'plPick', 'eqModal', 'mixerModal', 'medleyModal', 'guitarModal', 'chordEdit', 'tunerModal']) $(id).addEventListener('click', (e) => { if (e.target.id === id || e.target.dataset.close != null) $(id).hidden = true; });
   $('btnEmptyScan').onclick = () => rescan();
   $('btnRescan').onclick = () => { $('settings').hidden = true; rescan(); };
   $('btnPcImport').onclick = () => pcImport();
+  wireGuitar(); wireTuner();
   $('btnReconnect').onclick = () => { $('settings').hidden = true; showConnect(); };
   $('btnConnect').onclick = async () => {
     const url = $('cUrl').value.trim() || DEFAULT_URL, pin = $('cPin').value.trim();

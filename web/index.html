@@ -96,6 +96,8 @@
       <button id="btnSearch" class="kp-btn" title="ค้นหาเพลง (พิมพ์ได้เลย)"><span class="ic">🔍</span><span>ค้นหา</span></button>
       <button id="btnMedley" class="kp-btn" title="เพลงต่อเนื่อง"><i class="led"></i><span class="ic">🔀</span><span id="medleyLbl">เมดเลย์</span></button>
       <button id="btnMelody" class="kp-btn on" title="เสียงนำร้องของไฟล์ MIDI (F8)"><i class="led"></i><span class="ic">🎵</span><span>เมโลดี้</span></button>
+      <button id="btnGuitar" class="kp-btn" title="แสดงคอร์ดกีตาร์บนเนื้อร้อง"><i class="led"></i><span class="ic">🎸</span><span>กีตาร์</span></button>
+      <button id="btnTuner" class="kp-btn" title="ตั้งสายกีตาร์"><span class="ic">🎚️</span><span>ตั้งสาย</span></button>
     </div>
     <div class="kp-now">
       <div class="kp-np">
@@ -321,6 +323,48 @@
         <label>ความยาวต่อเพลง <input type="range" id="medShort" min="45" max="150" step="5"><output id="medShortV"></output></label>
       </div>
       <p class="hint">ต้องมีเพลงในคิว และเพลงถัดไปต้องโหลดจาก Drive เสร็จแล้ว (ระบบโหลดล่วงหน้าให้เอง) ถ้ายังไม่เสร็จ จะเล่นเพลงเดิมจนจบแล้วค่อยต่อ</p>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="guitarModal" hidden>
+  <div class="sheet narrow">
+    <div class="sheet-head"><h2>🎸 เล่นกีตาร์ประกอบ</h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-body">
+      <label class="gt-on"><input type="checkbox" id="gtOn"> <b>แสดงคอร์ดบนจอ (เฉพาะเครื่องนี้)</b></label>
+      <div class="miceq">
+        <label>คาโป้ <select id="gtCapo"></select></label>
+        <label><input type="checkbox" id="gtSimple"> คอร์ดแบบง่าย (ตัด 7, maj7, sus4)</label>
+        <label><input type="checkbox" id="gtDiagram"> แสดงรูปจับคอร์ด</label>
+      </div>
+      <p id="gtInfo" class="hint"></p>
+      <div class="row"><button id="gtEdit">✏️ แก้คอร์ดเพลงนี้</button><button id="gtTuner">🎚️ ตั้งสายกีตาร์</button></div>
+      <p class="hint">คอร์ดของเพลง MIDI (EMK / NCN / KAR) โปรแกรมวิเคราะห์จากโน้ตในไฟล์ อาจผิดบางท่อน แก้แล้วบันทึกได้ ทุกเครื่องจะเห็นคอร์ดที่แก้ เมื่อปรับ KEY คอร์ดจะเลื่อนตามเอง ยังไม่รองรับเพลง MP3 / MP4</p>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="chordEdit" hidden>
+  <div class="sheet">
+    <div class="sheet-head"><h2>✏️ แก้คอร์ด <small id="ceTitle"></small></h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-body">
+      <p class="hint" id="ceHint"></p>
+      <div id="ceBars" class="ce-bars"></div>
+      <div class="row"><button id="ceSave" class="primary">บันทึก (ทุกเครื่องเห็น)</button><button id="ceAuto">ใช้คอร์ดอัตโนมัติ</button><button data-close>ยกเลิก</button></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="tunerModal" hidden>
+  <div class="sheet narrow">
+    <div class="sheet-head"><h2>🎚️ ตั้งสายกีตาร์</h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-body">
+      <div class="tn-row"><select id="tnTuning"></select><label>A4 <input type="number" id="tnA4" min="415" max="466" step="1" value="440"> Hz</label></div>
+      <div class="tn-dial"><div class="tn-scale"><span>-50</span><span>-25</span><span>0</span><span>+25</span><span>+50</span></div><div class="tn-needle" id="tnNeedle"></div></div>
+      <div class="tn-note"><b id="tnNote">–</b><span id="tnCents"></span><small id="tnHz"></small></div>
+      <div class="tn-strings" id="tnStrings"></div>
+      <label class="tn-auto"><input type="checkbox" id="tnAuto" checked> จับสายเอง (ปิดแล้วกดเลือกสาย)</label>
+      <p class="hint" id="tnMsg">ดีดทีละสายใกล้ ๆ ไมโครโฟน · กดปุ่มสายค้างไว้เพื่อฟังเสียงอ้างอิง</p>
     </div>
   </div>
 </div>

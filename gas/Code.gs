@@ -8,7 +8,7 @@ const PIN = '1234';            // รหัสผ่านที่ต้อง�
 const MUSIC_FOLDER = 'Karaoke'; // ชื่อโฟลเดอร์เพลงใน My Drive หรือวาง ID ของโฟลเดอร์
 
 /* ============================================================ */
-const VERSION = '1.4';
+const VERSION = '1.5';
 const SHEET_NAME = 'Songs';
 const HEAD = ['id', 'file', 'folder', 'ext', 'kind', 'size', 'modified', 'code', 'title', 'artist', 'key', 'lyrId', 'curId', 'lrcId', 'status', 'parentId'];
 const FOLDER_SHEET = '_Folders';
@@ -36,6 +36,7 @@ function doGet(e) {
     else if (a === 'scan') out = scanStep_(20 * 1000, p.restart === '1', false);
     else if (a === 'pending') out = pendingMeta_(Number(p.limit) || 300, Number(p.offset) || 0);
     else if (a === 'requeue') out = requeue_();
+    else if (a === 'chords') out = getChords_(String(p.id || ''));
     else if (a === 'playlists') out = getPlaylists_();
     else throw new Error('ไม่รู้จักคำสั่ง ' + a);
   } catch (err) {
@@ -58,6 +59,7 @@ function doPost(e) {
       else if (b.a === 'plDelete') out = deletePlaylist_(String(b.name || ''));
       else if (b.a === 'plRename') out = renamePlaylist_(String(b.from || ''), String(b.to || '').trim());
       else if (b.a === 'meta') out = saveMeta_(b.items || []);
+      else if (b.a === 'chordSet') out = setChords_(String(b.id || ''), String(b.chords || ''), String(b.title || ''), String(b.by || ''));
       else throw new Error('ไม่รู้จักคำสั่ง ' + b.a);
     } finally { lock.releaseLock(); }
   } catch (err) {
@@ -124,6 +126,35 @@ function renamePlaylist_(from, to) {
   if (rows.some((r) => String(r[0]).trim() === to)) throw new Error('มี Playlist ชื่อนี้แล้ว');
   rows.forEach((r) => { if (String(r[0]).trim() === from) r[0] = to; });
   plWrite_(sh, rows.filter((r) => String(r[0]).trim()), rows.length);
+  return { ok: true };
+}
+
+/* ---------------- guitar chords edited by users (sheet "Chords": one row per song) ---------------- */
+const CH_SHEET = 'Chords';
+function chSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(CH_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(CH_SHEET);
+    sh.getRange(1, 1, 1, 5).setValues([['id', 'title', 'chords', 'by', 'updated']]).setFontWeight('bold');
+    sh.getRange('A:A').setNumberFormat('@'); sh.getRange('C:C').setNumberFormat('@');
+  }
+  return sh;
+}
+function getChords_(id) {
+  const rows = readAll_(chSheet_(), 5);
+  const r = rows.find((x) => String(x[0]) === id);
+  return { id, chords: r ? String(r[2]) : '', by: r ? String(r[3]) : '', updated: r ? String(r[4]) : '' };
+}
+function setChords_(id, chords, title, by) {
+  if (!id) throw new Error('ไม่มีรหัสเพลง');
+  if (chords.length > 45000) throw new Error('คอร์ดยาวเกินไป');
+  const sh = chSheet_();
+  const rows = readAll_(sh, 5);
+  const i = rows.findIndex((x) => String(x[0]) === id);
+  const row = [id, title.slice(0, 200), chords, by.slice(0, 60), new Date().toISOString()];
+  if (!chords) { if (i >= 0) sh.deleteRow(i + 2); return { ok: true, removed: true }; }
+  sh.getRange(i >= 0 ? i + 2 : rows.length + 2, 1, 1, 5).setValues([row]);
   return { ok: true };
 }
 

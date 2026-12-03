@@ -73,7 +73,8 @@ function makeGas(codePath, driveIn, statePath) {
           getValue: () => ((data[r - 1] || [])[c - 1] ?? ''),
         };
       },
-      setFrozenRows() { }, setColumnWidth() { }, hideColumns() { },
+      setFrozenRows() { }, setColumnWidth() { }, hideColumns() { }, hideSheet() { },
+      deleteRow(r) { data.splice(r - 1, 1); },
     };
     return sh;
   }

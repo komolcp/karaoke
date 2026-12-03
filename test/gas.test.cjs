@@ -115,5 +115,12 @@ const TMP = path.join(SRC_ROOT, '..', 'drive-inc');
   assert.ok(post({ a: 'plSet', name: 'สงกรานต์', items: [{ id: emk.id, title: emk.title }], by: 'คอม' }).ok);
   assert.deepStrictEqual(JSON.parse(gas.doGet({ pin: '1234', a: 'playlists' })).lists.map((x) => x.name), ['สงกรานต์']);
   assert.ok(JSON.parse(gas.doGet({ pin: '1234', a: 'list', since: songsOf(gas).l.stamp })).same);
+  // chords
+  assert.ok(post({ a: 'chordSet', id: emk.id, chords: '4:Ebm 8:Abm', title: 'x', by: 'คอม' }).ok);
+  assert.strictEqual(JSON.parse(gas.doGet({ pin: '1234', a: 'chords', id: emk.id })).chords, '4:Ebm 8:Abm');
+  post({ a: 'chordSet', id: emk.id, chords: '4:Ebm 8:Bbm', title: 'x', by: 'คอม' });
+  assert.strictEqual(JSON.parse(gas.doGet({ pin: '1234', a: 'chords', id: emk.id })).chords, '4:Ebm 8:Bbm');
+  post({ a: 'chordSet', id: emk.id, chords: '', by: 'คอม' });
+  assert.strictEqual(JSON.parse(gas.doGet({ pin: '1234', a: 'chords', id: emk.id })).chords, '');
   console.log('ALL GAS TESTS PASSED');
 })().catch((e) => { console.error(e); process.exit(1); });

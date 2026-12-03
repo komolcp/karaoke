@@ -53,12 +53,14 @@ export function parseMidi(b) {
   const ppq = dv.getUint16(12), ntr = dv.getUint16(10);
   let p = 8 + dv.getUint32(4);
   const tempos = [], texts = [], noteTicksByChannel = {}, noteVel = {}, sigs = [], programs = {};
+  const pn = { ch: [], pitch: [], on: [], off: [], vel: [] }; // pitched notes, for chord detection
   let lastTick = 0;
   for (let t = 0; t < ntr && p < b.length; t++) {
     if (latin(b, p, 4) !== 'MTrk') break;
     const len = dv.getUint32(p + 4);
     let q = p + 8; const end = Math.min(q + len, b.length);
     let tick = 0, status = 0;
+    const open = new Map();
     while (q < end) {
       let d; [d, q] = readVLQ(b, q); tick += d;
       let s = b[q];
@@ -73,11 +75,20 @@ export function parseMidi(b) {
       } else if (s === 0xf0 || s === 0xf7) { let l; [l, q] = readVLQ(b, q); q += l; }
       else {
         const hi = s & 0xf0;
-        if (hi === 0x90 && b[q + 1] > 0) { (noteTicksByChannel[s & 15] ||= []).push(tick); (noteVel[s & 15] ||= []).push(b[q + 1]); }
+        if (hi === 0x90 && b[q + 1] > 0) {
+          (noteTicksByChannel[s & 15] ||= []).push(tick); (noteVel[s & 15] ||= []).push(b[q + 1]);
+          const k = (s & 15) * 128 + b[q];
+          if (open.has(k)) pn.off[open.get(k)] = tick;
+          open.set(k, pn.on.length); pn.ch.push(s & 15); pn.pitch.push(b[q]); pn.on.push(tick); pn.off.push(-1); pn.vel.push(b[q + 1]);
+        } else if (hi === 0x80 || hi === 0x90) {
+          const k = (s & 15) * 128 + b[q];
+          if (open.has(k)) { pn.off[open.get(k)] = tick; open.delete(k); }
+        }
         else if (hi === 0xc0 && programs[s & 15] === undefined) programs[s & 15] = b[q];
         q += hi === 0xc0 || hi === 0xd0 ? 1 : 2;
       }
     }
+    for (const i of open.values()) pn.off[i] = tick;
     lastTick = Math.max(lastTick, tick);
     p = end;
   }
@@ -122,7 +133,15 @@ export function parseMidi(b) {
     const order = ticks.map((t, i) => i).sort((a, z) => ticks[a] - ticks[z]);
     notes[ch] = { t: Float64Array.from(order, (i) => tickToSec(ticks[i])), v: Uint8Array.from(order, (i) => noteVel[ch][i]) };
   }
-  return { ppq, texts, tickToSec, secToTick, tempoAt, barBeatAt, bpm: 60e6 / tempos[0].us, duration: tickToSec(lastTick), noteTicksByChannel, notes, programs };
+  // beat grid: start time of every beat + its bar/beat number
+  const beats = [];
+  for (let i = 0; i < sigs.length; i++) {
+    const S = sigs[i], tpb = (ppq * 4) / S.den, stop = i + 1 < sigs.length ? sigs[i + 1].tick : lastTick + tpb;
+    for (let tk = S.tick, n = 0; tk < stop; tk += tpb, n++) beats.push({ t: tickToSec(tk), bar: S.bar + Math.floor(n / S.num), beat: (n % S.num) + 1 });
+  }
+  const pitched = { ch: Uint8Array.from(pn.ch), pitch: Uint8Array.from(pn.pitch), vel: Uint8Array.from(pn.vel),
+    on: Float64Array.from(pn.on, (t) => tickToSec(t)), off: Float64Array.from(pn.off, (t, i) => tickToSec(t < 0 ? pn.on[i] + ppq : t)) };
+  return { ppq, texts, tickToSec, secToTick, tempoAt, barBeatAt, bpm: 60e6 / tempos[0].us, duration: tickToSec(lastTick), noteTicksByChannel, notes, programs, beats, pitched };
 }
 
 /* ---------------- lyrics ---------------- */
@@ -254,7 +273,7 @@ export function loadMidiSong(f) {
       key: m.key || info.KEY || lyrics?.header?.key || '',
       code: m.code || info.CODE || '',
       lyrics: lyrics ? lyrics.lines : [], vocalChannel, duration: midi.duration,
-      bpm: midi.bpm, tempoAt: midi.tempoAt, barBeatAt: midi.barBeatAt, notes: midi.notes, programs: midi.programs,
+      bpm: midi.bpm, tempoAt: midi.tempoAt, barBeatAt: midi.barBeatAt, notes: midi.notes, programs: midi.programs, beats: midi.beats, pitched: midi.pitched,
     };
   }
 }

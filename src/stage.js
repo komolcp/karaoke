@@ -1,3 +1,4 @@
+import { chordName, shown, drawDiagram } from './chords.js';
 // Renders the karaoke stage (background, video, title card, 2-line lyrics with sweep highlight) to a 1920x1080 canvas.
 export const W = 1920, H = 1080;
 
@@ -20,6 +21,7 @@ export class Stage {
     this.next = null; this.banner = null;
     this.layoutCache = new WeakMap();
     this.t0 = performance.now();
+    this.guitar = null; // {chords, times, shift, capo, simple, names, diagrams}
   }
   setTheme(name) { this.theme = THEMES[name] || THEMES.blue; this.layoutCache = new WeakMap(); }
   setSong(song, mediaEl) { this.song = song; this.media = mediaEl; this.layoutCache = new WeakMap(); }
@@ -157,7 +159,9 @@ export class Stage {
     this.drawNextUp(time, song);
     if (!lines.length) return;
 
-    const slotY = [H - 250, H - 90];
+    const G = this.guitar && song.kind === 'midi' && this.guitar.chords.length ? this.guitar : null;
+    if (G) this.drawChordBox(time, G);
+    const slotY = G ? [H - 330, H - 110] : [H - 250, H - 90];
     for (let s = 0; s < 2; s++) {
       let li = -1;
       for (let i = s; i < lines.length; i += 2) if (lines[i].end + 0.35 > time) { li = i; break; }
@@ -166,6 +170,7 @@ export class Stage {
       if (line.start - time > 9) continue;
       // previous line in other slot must not be too far behind (avoid showing a line long before)
       this.drawLyricLine(line, time, slotY[s], s === 0 ? 'left' : 'right');
+      if (G) this.drawLineChords(line, slotY[s], s === 0 ? 'left' : 'right', G, time);
       // countdown for lines after a long gap
       const prev = lines[li - 1];
       const gapStart = prev ? prev.end : 0;
@@ -222,6 +227,67 @@ export class Stage {
       g.addColorStop(0, th.hi[0]); g.addColorStop(1, th.hi[1]);
       c.fillStyle = g; c.fillText(line.text, L.x, y);
       c.restore();
+    }
+  }
+
+  /* ---------------- guitar chords ---------------- */
+  chordAt(G, time) { // index of the chord sounding at `time` (-1 before the first)
+    const T = G.times; let lo = 0, hi = T.length - 1;
+    if (!T.length || time < T[0]) return -1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (T[m] <= time) lo = m; else hi = m - 1; }
+    return lo;
+  }
+  label(G, c) { return chordName(shown(c, G.shift, G.capo, G.simple), G.names); }
+
+  drawLineChords(line, y, align, G, time) {
+    const L = this.layout(line, align), c = this.ctx;
+    const t = line.t; if (!t.length) return;
+    const a = this.chordAt(G, line.start + 0.05);
+    const marks = [];
+    if (a >= 0 && G.chords[a].r >= 0) marks.push({ i: a, j: 0 });
+    for (let i = Math.max(0, a + 1); i < G.times.length && G.times[i] < line.end; i++) {
+      let j = 0; while (j < t.length && t[j] < G.times[i] - 0.08) j++;
+      if (j >= t.length) j = t.length - 1;
+      if (marks.length && marks[marks.length - 1].j === j) marks.pop();
+      marks.push({ i, j });
+    }
+    const size = Math.round(Math.max(40, L.size * 0.58));
+    c.font = `700 ${size}px "Kanit", "Tahoma", sans-serif`; c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.lineJoin = 'round';
+    const cur = this.chordAt(G, time);
+    let minX = -1e9;
+    for (const m of marks) {
+      const txt = this.label(G, G.chords[m.i]); if (txt === '–') continue;
+      const x = Math.max(L.x + L.offs[m.j], minX);
+      const yy = y - L.size * 1.02;
+      c.lineWidth = size * 0.2; c.strokeStyle = 'rgba(0,0,0,.9)'; c.strokeText(txt, x, yy);
+      c.fillStyle = m.i === cur ? '#ffe45c' : (m.i < cur ? 'rgba(255,228,92,.55)' : '#ffd24a');
+      c.fillText(txt, x, yy);
+      minX = x + c.measureText(txt).width + size * 0.35;
+    }
+  }
+
+  drawChordBox(time, G) {
+    const c = this.ctx, x = 40, y = 150, w = 330, h = G.diagrams ? 470 : 230;
+    const i = this.chordAt(G, time);
+    const curC = i >= 0 ? G.chords[i] : null;
+    let ni = i + 1; while (ni < G.chords.length && G.chords[ni].r < 0) ni++;
+    const nextC = G.chords[ni] || null;
+    c.fillStyle = 'rgba(5,8,25,.62)'; roundRect(c, x, y, w, h, 22); c.fill();
+    c.strokeStyle = 'rgba(255,210,74,.5)'; c.lineWidth = 2; roundRect(c, x, y, w, h, 22); c.stroke();
+    const name = curC ? this.label(G, curC) : '–';
+    this.text(name, x + w / 2, y + 112, name.length > 5 ? 84 : 104, { weight: 700, color: '#ffe45c' });
+    if (G.capo) this.text('คาโป้ ' + G.capo, x + w - 18, y + 38, 28, { align: 'right', weight: 500, color: '#c9d2ff', stroke: false });
+    if (G.diagrams && curC && curC.r >= 0) drawDiagram(c, shown(curC, G.shift, G.capo, G.simple), x + 70, y + 140, 190, 230, '#fff');
+    // next chord + beats until the change
+    const ny = y + h - 70;
+    if (nextC && G.times[ni] - time < 12) {
+      this.text('ถัดไป', x + 24, ny + 12, 30, { align: 'left', weight: 400, color: '#c9d2ff', stroke: false });
+      this.text(this.label(G, nextC), x + 118, ny + 18, 52, { align: 'left', weight: 700, color: '#fff' });
+      const left = G.beatsTo ? G.beatsTo(time, ni) : null;
+      if (left != null && left <= 4) for (let k = 0; k < 4; k++) {
+        c.fillStyle = k < left ? '#ffd24a' : 'rgba(255,255,255,.18)';
+        c.beginPath(); c.arc(x + 40 + k * 34, ny + 46, 10, 0, Math.PI * 2); c.fill();
+      }
     }
   }
 
