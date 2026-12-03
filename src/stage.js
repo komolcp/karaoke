@@ -42,6 +42,7 @@ export class Stage {
 
     if (state.loading) this.drawCenterNote(state.loading);
     if (this.osd && now < this.osdUntil) this.drawOsd(this.osd);
+    this.recOn = !!state.recording;
     if (state.recording) this.drawRec(now);
     c.restore();
   }
@@ -220,14 +221,31 @@ export class Stage {
     c.fillStyle = th.base; c.fillText(line.text, L.x, y);
     const hw = this.hiWidth(line, L, time);
     if (hw > 0) {
-      c.save();
-      c.beginPath(); c.rect(L.x - 20, y - L.size * 1.4, hw + 20, L.size * 2); c.clip();
-      c.lineWidth = L.size * 0.16; c.strokeStyle = th.hiStroke; c.strokeText(line.text, L.x, y);
-      const g = c.createLinearGradient(0, y - L.size, 0, y + L.size * 0.2);
-      g.addColorStop(0, th.hi[0]); g.addColorStop(1, th.hi[1]);
-      c.fillStyle = g; c.fillText(line.text, L.x, y);
-      c.restore();
+      // the sung part: drawn once into a small canvas, then copied up to the sung width
+      // (clipping outlined text misbehaves on iPad Safari: the outline covered the unsung part)
+      const img = this.hiImage(line, L);
+      const pad = Math.round(L.size * 0.3), top = Math.round(L.size * 1.4);
+      const w = Math.min(img.width, Math.ceil(hw + pad));
+      if (w > 0) c.drawImage(img, 0, 0, w, img.height, L.x - pad, y - top, w, img.height);
     }
+  }
+  hiImage(line, L) {
+    this.hiCache = this.hiCache || new Map();
+    const key = line.text + '|' + L.size + '|' + this.theme.hiStroke;
+    let img = this.hiCache.get(key);
+    if (img) return img;
+    const pad = Math.round(L.size * 0.3), top = Math.round(L.size * 1.4);
+    img = document.createElement('canvas');
+    img.width = Math.ceil(L.offs[L.offs.length - 1] + pad * 2); img.height = Math.ceil(L.size * 2);
+    const c = img.getContext('2d'), th = this.theme;
+    c.font = `600 ${L.size}px ${FONT}`; c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.lineJoin = 'round';
+    c.lineWidth = L.size * 0.16; c.strokeStyle = th.hiStroke; c.strokeText(line.text, pad, top);
+    const g = c.createLinearGradient(0, top - L.size, 0, top + L.size * 0.2);
+    g.addColorStop(0, th.hi[0]); g.addColorStop(1, th.hi[1]);
+    c.fillStyle = g; c.fillText(line.text, pad, top);
+    if (this.hiCache.size > 8) this.hiCache.delete(this.hiCache.keys().next().value);
+    this.hiCache.set(key, img);
+    return img;
   }
 
   /* ---------------- guitar chords ---------------- */
@@ -251,23 +269,27 @@ export class Stage {
       if (marks.length && marks[marks.length - 1].j === j) marks.pop();
       marks.push({ i, j });
     }
-    const size = Math.round(Math.max(40, L.size * 0.58));
+    const size = Math.round(Math.max(42, L.size * 0.56));
     c.font = `700 ${size}px "Kanit", "Tahoma", sans-serif`; c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.lineJoin = 'round';
     const cur = this.chordAt(G, time);
+    const yy = y - L.size * 1.32; // above Thai upper vowels and tone marks
     let minX = -1e9;
     for (const m of marks) {
       const txt = this.label(G, G.chords[m.i]); if (txt === '–') continue;
+      const tw = c.measureText(txt).width, px = size * 0.22;
       const x = Math.max(L.x + L.offs[m.j], minX);
-      const yy = y - L.size * 1.02;
-      c.lineWidth = size * 0.2; c.strokeStyle = 'rgba(0,0,0,.9)'; c.strokeText(txt, x, yy);
-      c.fillStyle = m.i === cur ? '#ffe45c' : (m.i < cur ? 'rgba(255,228,92,.55)' : '#ffd24a');
+      const now = m.i === cur, past = m.i < cur;
+      c.fillStyle = now ? 'rgba(60,45,0,.9)' : 'rgba(0,0,0,.72)';
+      roundRect(c, x - px, yy - size * 0.86, tw + px * 2, size * 1.12, size * 0.25); c.fill();
+      if (now) { c.lineWidth = 3; c.strokeStyle = '#ffd24a'; roundRect(c, x - px, yy - size * 0.86, tw + px * 2, size * 1.12, size * 0.25); c.stroke(); }
+      c.fillStyle = now ? '#ffe45c' : past ? '#b4bbe0' : '#ffffff';
       c.fillText(txt, x, yy);
-      minX = x + c.measureText(txt).width + size * 0.35;
+      minX = x + tw + px * 2 + size * 0.2;
     }
   }
 
   drawChordBox(time, G) {
-    const c = this.ctx, x = 40, y = 150, w = 330, h = G.diagrams ? 470 : 230;
+    const c = this.ctx, x = 40, y = this.recOn ? 140 : 40, w = 330, h = G.diagrams ? 440 : 210;
     const i = this.chordAt(G, time);
     const curC = i >= 0 ? G.chords[i] : null;
     let ni = i + 1; while (ni < G.chords.length && G.chords[ni].r < 0) ni++;
@@ -277,7 +299,7 @@ export class Stage {
     const name = curC ? this.label(G, curC) : '–';
     this.text(name, x + w / 2, y + 112, name.length > 5 ? 84 : 104, { weight: 700, color: '#ffe45c' });
     if (G.capo) this.text('คาโป้ ' + G.capo, x + w - 18, y + 38, 28, { align: 'right', weight: 500, color: '#c9d2ff', stroke: false });
-    if (G.diagrams && curC && curC.r >= 0) drawDiagram(c, shown(curC, G.shift, G.capo, G.simple), x + 70, y + 140, 190, 230, '#fff');
+    if (G.diagrams && curC && curC.r >= 0) drawDiagram(c, shown(curC, G.shift, G.capo, G.simple), x + 75, y + 135, 180, 210, '#fff');
     // next chord + beats until the change
     const ny = y + h - 70;
     if (nextC && G.times[ni] - time < 12) {
