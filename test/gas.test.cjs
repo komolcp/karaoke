@@ -94,6 +94,11 @@ const TMP = path.join(SRC_ROOT, '..', 'drive-inc');
   assert.ok(songs.some((s) => s.title === 'เพลงใหม่' && s.artist === 'ศิลปินใหม่' && s.folder === 'ใหม่/ซ้อน'), 'nested new folder found');
   assert.strictEqual(songs.filter((s) => s.code === 'PM30222').length, 2, 'copied EMK read (code inside file)');
   assert.ok(songs.some((s) => s.title === 'ชื่อที่แก้เอง'), 'edit still kept');
+  // 3b) a song saved with only its file name (failed read) is queued again on the next update
+  { const row = gas.state().sheets.Songs.find((x) => x[3] === 'emk' && x[8] !== 'ชื่อที่แก้เอง');
+    row[8] = row[1].replace(/\.emk$/i, ''); row[9] = ''; row[14] = 'ok';
+    r = scanWeb(gas); assert.strictEqual(r.pending, 1, 'filename-only EMK re-queued');
+    await browserMeta(gas, drive); assert.strictEqual(row[8], 'ใจสั่งมาว่าฮักเจ้า'); console.log('re-read OK'); }
   // 4) delete a whole folder
   fs.rmSync(path.join(TMP, 'Karaoke/ใหม่'), { recursive: true });
   drive = makeDrive(TMP); gas.setDrive(drive);

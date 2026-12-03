@@ -8,7 +8,7 @@ const PIN = '1234';            // รหัสผ่านที่ต้อง�
 const MUSIC_FOLDER = 'Karaoke'; // ชื่อโฟลเดอร์เพลงใน My Drive หรือวาง ID ของโฟลเดอร์
 
 /* ============================================================ */
-const VERSION = '1.2';
+const VERSION = '1.3';
 const SHEET_NAME = 'Songs';
 const HEAD = ['id', 'file', 'folder', 'ext', 'kind', 'size', 'modified', 'code', 'title', 'artist', 'key', 'lyrId', 'curId', 'lrcId', 'status', 'parentId'];
 const FOLDER_SHEET = '_Folders';
@@ -313,6 +313,15 @@ function scanStep_(budgetMs, restart, serverMeta) {
     }
     const dirty = {};
     let changedFolders = 0, skippedFolders = 0, visited = 0;
+    if (restart) {
+      // songs saved earlier with only the file name (the read failed): read their details again
+      rows.forEach((r, i) => {
+        if (r[C.kind] !== 'midi' || r[C.status] !== 'ok' || String(r[C.artist])) return;
+        if (r[C.ext] !== 'emk' && !r[C.lyrId]) return;
+        const base = splitName_(String(r[C.file]))[0];
+        if (String(r[C.title]) === base) { r[C.status] = 'pending'; dirty[i] = 1; }
+      });
+    }
     if (phase === 'walk') {
       const byId = {}, byParent = {};
       rows.forEach((r, i) => { if (r[C.id]) { byId[r[C.id]] = i; (byParent[r[C.parentId]] = byParent[r[C.parentId]] || []).push(i); } });

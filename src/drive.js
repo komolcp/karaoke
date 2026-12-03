@@ -104,51 +104,71 @@ export class Backend {
   }
 
   async readMeta(onStep) {
-    let done = 0, total = null, guard = 0;
+    let total = null, guard = 0, workers = 6;
     for (;;) {
       let j;
-      try { j = await this.call('pending', { limit: 400 }); }
-      catch (e) { if (/ไม่รู้จักคำสั่ง/.test(e.message)) throw new Error('ต้องอัปเดตโค้ด Apps Script เป็นเวอร์ชัน 1.2 ก่อน'); throw e; }
+      try { j = await this.call('pending', { limit: 300 }); }
+      catch (e) { if (/ไม่รู้จักคำสั่ง/.test(e.message)) throw new Error('ต้องอัปเดตโค้ด Apps Script เป็นเวอร์ชัน 1.3 ก่อน'); throw e; }
       if (total === null) total = j.total;
       if (!j.items.length) break;
       const results = [];
-      let idx = 0;
+      let idx = 0, fails = 0, done = 0;
       const worker = async () => {
         while (idx < j.items.length) {
           const it = j.items[idx++];
-          results.push(await this.metaOf(it));
+          const r = await this.metaOf(it);
+          if (r) results.push(r); else fails++; // network failure: stays pending, read again later
           done++;
-          if (done % 10 === 0) onStep && onStep({ pending: Math.max(0, total - done), total });
+          if (done % 10 === 0) onStep && onStep({ pending: Math.max(0, j.total - results.length), total });
         }
       };
-      await Promise.all(Array.from({ length: 12 }, worker));
-      const sv = await this.post('meta', { items: results });
+      await Promise.all(Array.from({ length: workers }, worker));
+      const sv = results.length ? await this.post('meta', { items: results }) : { saved: 0, pending: j.total };
       onStep && onStep({ pending: sv.pending, total });
-      if (!sv.saved && ++guard > 2) break;
+      if (fails > j.items.length / 2) { workers = Math.max(2, workers - 2); await new Promise((r) => setTimeout(r, 20000)); } // Google is throttling: slow down
+      if (!sv.saved) { if (++guard > 3) throw new Error('อ่านข้อมูลเพลงไม่ได้ (Google จำกัดการเข้าถึงชั่วคราว) ลองกดอัปเดตใหม่ภายหลัง ระบบจะทำต่อจากเดิม'); }
+      else guard = 0;
       if (!sv.pending) break;
     }
   }
 
+  /** read one song's details; returns null when the download failed (so it is retried later, not saved as done) */
   async metaOf([id, ext, size, lyrId]) {
+    let bytes;
+    const get = async (fid, a, b) => { const r = await this.rangeRetry(fid, a, b); if (!r) throw new Error('net'); return r; };
     try {
       if (ext === 'emk') {
-        let info = emkInfoFromPrefix(await this.range(id, 0, Math.max(63, Math.min(size || 8192, 8192) - 1)));
+        bytes = await get(id, 0, Math.max(63, Math.min(size || 8192, 8192) - 1));
+        let info;
+        try { info = emkInfoFromPrefix(bytes); } catch { return { id, status: 'ok' }; } // not a real EMK
         if (info._tbl) {
           const [a, b] = info._tbl;
-          const tbl = await this.range(id, a, b - 1);
-          const rg = emkInfoRange(tbl, a);
-          if (!rg) throw new Error('no info');
-          info = emkInfoFromBlock(await this.range(id, rg[0], rg[1] - 1), rg[0]);
+          const rg = emkInfoRange(await get(id, a, b - 1), a);
+          if (!rg) return { id, status: 'ok' };
+          info = emkInfoFromBlock(await get(id, rg[0], rg[1] - 1), rg[0]);
         }
         const type = (info.TYPE || 'MIDI').toUpperCase();
         return { id, code: info.CODE || '', title: info.TITLE || '', artist: info.ARTIST || '', key: info.KEY || '', status: type === 'MIDI' ? 'ok' : 'unsupported' };
       }
-      if (lyrId) { const h = lyrHeader(await this.range(lyrId, 0, 1023)); return { id, ...h, status: 'ok' }; }
-      const h = karHeader(await this.range(id, 0, Math.min(size || 65536, 65536) - 1));
-      return { id, ...h, status: 'ok' };
-    } catch {
-      return { id, status: 'ok' }; // keep the file name as the title
+      if (lyrId) return { id, ...lyrHeader(await get(lyrId, 0, 1023)), status: 'ok' };
+      return { id, ...karHeader(await get(id, 0, Math.min(size || 65536, 65536) - 1)), status: 'ok' };
+    } catch (e) {
+      if (e && e.message === 'net') return null;
+      return { id, status: 'ok' }; // file content unreadable: keep the file name as the title
     }
+  }
+
+  /** partial download with retry/backoff on throttling (429/403/5xx) */
+  async rangeRetry(id, a, b) {
+    for (let k = 0; k < 4; k++) {
+      try { return await this.range(id, a, b); }
+      catch (e) {
+        const st = +String(e.message).replace(/\D/g, '') || 0;
+        if (st === 404) return null;
+        await new Promise((r) => setTimeout(r, 1500 * 2 ** k + Math.random() * 1000));
+      }
+    }
+    return null;
   }
 
   /** read a Drive file as bytes; cached on this device by id+version */
@@ -180,7 +200,7 @@ export class Backend {
   async range(id, a, b) {
     const get = async (force) => fetch(`${DRIVE()}/${id}?alt=media&supportsAllDrives=true`, { headers: { Authorization: 'Bearer ' + (await this.getToken(force)), Range: `bytes=${a}-${b}` } });
     let r = await get(false);
-    if (r.status === 401 || r.status === 403) r = await get(true);
+    if (r.status === 401 || (r.status === 403 && Date.now() - (this.lastRefresh || 0) > 60000)) { this.lastRefresh = Date.now(); r = await get(true); }
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return new Uint8Array(await r.arrayBuffer());
   }
