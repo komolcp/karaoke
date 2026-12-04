@@ -1,5 +1,6 @@
 import { pickAndIndex, importFromPc } from './localimport.js';
 import { detectChords, chordName, namesFor, parseChord, chordsToText, chordsFromText, bestCapo, shown } from './chords.js';
+import { getPlayer, parseYouTube, isYouTubeLink, ytSong, YT_ERRORS } from './youtube.js';
 import { TUNINGS, detectPitch, nearestString, noteName, midiToHz, hzToMidi } from './tuner.js';
 import { Engine, EQ_FREQS } from './engine.js';
 import { Stage, W, H } from './stage.js';
@@ -10,11 +11,11 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.7.4';
+const APP_VERSION = '2.8.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
-const KIND_LABEL = { midi: 'MIDI', audio: 'MP3', video: 'วิดีโอ' };
+const KIND_LABEL = { midi: 'MIDI', audio: 'MP3', video: 'วิดีโอ', yt: 'YouTube' };
 const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', flac: 'audio/flac', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska', mov: 'video/quicktime' };
 const WEB_UNPLAYABLE = ['avi', 'mpg', 'mpeg', 'dat', 'vob', 'wmv', 'flv', 'wma', '3gp', 'ts'];
 const coarse = matchMedia('(pointer: coarse)').matches;
@@ -138,6 +139,7 @@ async function loadLibrary(quiet) {
     }
     library = sortLibrary(all.map(indexSong));
     renderLibSel();
+    loadFavs();
     if (!quiet) $('scanStatus').innerHTML = '';
     if (lib.offline) { $('scanStatus').innerHTML = '<span class="offline">ออฟไลน์ – ใช้รายชื่อเพลงที่เก็บไว้</span>'; }
     if (!library.length && lib.stamp === '0') rescan(); // first time: scan automatically
@@ -452,13 +454,15 @@ function applyFilter() {
   const q = norm($('q').value);
   const toks = q ? q.split(' ') : [];
   let src = library;
-  if (filter === 'fav') src = library.filter((s) => favs.has(s.id));
+  if (filter === 'fav') src = library.filter((s) => favs.has(s.id)).concat(favYtSongs());
+  else if (filter === 'yt') src = ytMode === 'search' ? ytResults : favYtSongs();
   else if (filter === 'hist') { const m = new Map(library.map((s) => [s.id, s])); src = history.map((p) => m.get(p)).filter(Boolean); }
   else if (filter === 'pl') src = playlistSongs();
   else if (filter !== 'all') src = library.filter((s) => s.kind === filter);
   if (extraBe.length && libFilter !== 'all') src = src.filter((s) => (s.src || '') === libFilter);
   view = toks.length ? src.filter((s) => toks.every((t) => s._q.includes(t))) : src;
   $('plBar').hidden = filter !== 'pl';
+  $('ytBar').hidden = filter !== 'yt';
   if (toks.length) {
     const ex = view.findIndex((s) => norm(s.code) === q);
     if (ex > 0) { const [x] = view.splice(ex, 1); view.unshift(x); }
@@ -468,6 +472,7 @@ function applyFilter() {
   $('vlist').scrollTop = 0;
   $('libCount').textContent = `${view.length.toLocaleString()} เพลง` + (view.length !== library.length ? ` จาก ${library.length.toLocaleString()}` : '');
   $('emptyLib').hidden = library.length > 0;
+  if (filter === 'yt') $('libCount').textContent = ytMode === 'search' ? `ผลค้นหา YouTube ${view.length} คลิป` : (view.length ? `คลิปโปรด ${view.length} คลิป` : 'ค้นหาชื่อเพลง หรือวางลิงก์ YouTube แล้วกด ค้นหา');
   if (filter === 'pl' && library.length && !view.length && !toks.length) $('libCount').textContent = curPl() ? 'Playlist นี้ยังไม่มีเพลง – เปิดเมนูของเพลงแล้วกด "เพิ่มลง Playlist"' : 'ยังไม่มี Playlist – กด ＋ สร้าง';
   renderList();
 }
@@ -505,9 +510,90 @@ function setSel(i, scroll = true) {
   }
   renderList();
 }
-function toggleFav(s) {
-  favs.has(s.id) ? favs.delete(s.id) : favs.add(s.id);
-  LS.set('favorites', [...favs]); renderList();
+/* favourites: shared by every device through the sheet (also kept here for offline use) */
+let favItems = new Map(LS.get('favItems', [])); // id -> {id,title,artist,kind,extra} (details of YouTube favourites)
+let favsLoadedAt = 0;
+function favPayload(s, on) { return { id: s.id, on, title: s.title || '', artist: s.artist || '', kind: s.kind || '', extra: s.kind === 'yt' ? JSON.stringify({ v: s.ytId, thumb: s.thumb || '' }) : '' }; }
+function saveFavsLocal() { LS.set('favorites', [...favs]); LS.set('favItems', [...favItems]); }
+async function toggleFav(s) {
+  const on = !favs.has(s.id);
+  on ? favs.add(s.id) : favs.delete(s.id);
+  if (on && s.kind === 'yt') favItems.set(s.id, favPayload(s, true)); else if (!on) favItems.delete(s.id);
+  saveFavsLocal(); renderList();
+  if (filter === 'fav' || filter === 'yt') applyFilter();
+  if (!be) return;
+  try { await be.post('favSet', { items: [favPayload(s, on)], by: LS.get('deviceName', '') }); room && room.send('fav', {}); }
+  catch (e) { toast(/ไม่รู้จักคำสั่ง/.test(e.message) ? 'ดาวเก็บไว้ในเครื่องนี้เท่านั้น – อัปเดต Apps Script เป็นเวอร์ชัน 1.8 เพื่อให้ทุกเครื่องเห็น' : 'บันทึกดาวลงชีตไม่สำเร็จ: ' + e.message, { err: true, ms: 6000 }); }
+}
+async function loadFavs(force) {
+  if (!be || (!force && Date.now() - favsLoadedAt < 20000)) return;
+  favsLoadedAt = Date.now();
+  let j;
+  try { j = await be.call('favs'); } catch { return; } // older Apps Script: stars stay on this device
+  const remote = new Set(j.items.map((x) => x.id));
+  // first time: send the stars this device already had
+  if (!LS.get('favsSynced', false)) {
+    const up = [...favs].filter((id) => !remote.has(id)).map((id) => { const s = library.find((x) => x.id === id) || favItems.get(id) || { id }; return favPayload(s, true); });
+    if (up.length) { try { await be.post('favSet', { items: up, by: LS.get('deviceName', '') }); up.forEach((x) => remote.add(x.id)); j.items.push(...up); } catch { return; } }
+    LS.set('favsSynced', true);
+  }
+  favs = remote;
+  favItems = new Map(j.items.filter((x) => x.kind === 'yt').map((x) => [x.id, x]));
+  saveFavsLocal(); renderList();
+  if (filter === 'fav' || filter === 'yt') applyFilter();
+}
+function favYtSongs() { return [...favItems.values()].filter((x) => favs.has(x.id)).map((x) => { let e = {}; try { e = JSON.parse(x.extra || '{}'); } catch { } return indexSong(ytSong({ v: e.v || x.id.slice(3), title: x.title, channel: x.artist, thumb: e.thumb })); }); }
+
+/* ---------------- YouTube tab ---------------- */
+let ytResults = [], ytMode = 'fav';
+async function ytGo() {
+  const text = $('ytQ').value.trim();
+  if (!text) { ytMode = 'fav'; applyFilter(); return; }
+  if (!be) return;
+  const btn = $('ytGo'); btn.disabled = true;
+  try {
+    if (isYouTubeLink(text) || /^[\w-]{11}$/.test(text)) {
+      const v = parseYouTube(text); if (!v) throw new Error('ลิงก์ YouTube ไม่ถูกต้อง');
+      const j = await be.call('ytInfo', { v });
+      ytResults = [indexSong(ytSong(j.item))];
+    } else {
+      $('libCount').textContent = 'กำลังค้นหาบน YouTube…';
+      const q = /คาราโอเกะ|karaoke/i.test(text) ? text : text + ' คาราโอเกะ';
+      const j = await be.call('ytSearch', { q });
+      ytResults = j.items.map((x) => indexSong(ytSong(x)));
+      if (j.left != null && j.left < 15) toast(`ค้นหา YouTube ได้อีก ${j.left} ครั้งวันนี้`, { ms: 4000 });
+    }
+    ytMode = 'search'; applyFilter();
+  } catch (e) {
+    toast(/ไม่รู้จักคำสั่ง/.test(e.message) ? 'ต้องอัปเดต Apps Script เป็นเวอร์ชัน 1.8 ก่อน จึงจะใช้ YouTube ได้' : e.message, { err: true, ms: 9000 });
+    applyFilter();
+  } finally { btn.disabled = false; }
+}
+
+/* YouTube player (Master only; Copy devices show the title) */
+let ytGateTimer = 0;
+function ytHandlers() {
+  return {
+    onState: (st) => {
+      if (st === 0) engine.ytEnded();
+      if (st === 1 || st === 3) { clearTimeout(ytGateTimer); if (!$('audioGate').hidden && $('audioGate').dataset.yt) { $('audioGate').hidden = true; delete $('audioGate').dataset.yt; } }
+    },
+    onError: (code) => {
+      if (engine.kind !== 'yt') return;
+      toast('เล่นคลิปนี้ไม่ได้: ' + (YT_ERRORS[code] || 'รหัส ' + code), { err: true, ms: 7000 });
+      engine.ytEnded(); // move on like an ended song
+    },
+  };
+}
+async function playYt(song, startAt) {
+  const player = await getPlayer('ytBox', ytHandlers());
+  await engine.playYouTube(player, song.ytId, startAt);
+  clearTimeout(ytGateTimer);
+  ytGateTimer = setTimeout(() => { // Safari may block a clip that starts without a tap
+    if (engine.kind !== 'yt') return;
+    let st = -1; try { st = player.getPlayerState(); } catch { }
+    if (st !== 1 && st !== 3 && st !== 2) { $('audioGate').textContent = '▶ แตะเพื่อเริ่มคลิป YouTube'; $('audioGate').dataset.yt = '1'; $('audioGate').hidden = false; }
+  }, 3500);
 }
 
 /* ---------------- song menu (touch) ---------------- */
@@ -562,7 +648,7 @@ function exec(a, args = {}, from = null) {
 
 /* ---------------- queue ---------------- */
 const uid = () => Math.random().toString(36).slice(2, 10);
-const slim = (s) => ({ uid: s.uid || uid(), src: s.src || '', srcName: s.srcName || '', id: s.id, ext: s.ext, kind: s.kind, code: s.code, title: s.title, artist: s.artist, key: s.key, modified: s.modified, lyrId: s.lyrId, curId: s.curId, lrcId: s.lrcId, size: s.size });
+const slim = (s) => ({ uid: s.uid || uid(), src: s.src || '', srcName: s.srcName || '', id: s.id, ext: s.ext, kind: s.kind, code: s.code, title: s.title, artist: s.artist, key: s.key, modified: s.modified, lyrId: s.lyrId, curId: s.curId, lrcId: s.lrcId, size: s.size, ytId: s.ytId, thumb: s.thumb });
 function saveQueue() { if (!isCopy()) LS.set('queue', queue.map(slim)); }
 function addToQueue(s, playNow = false, from = null, next = false) {
   if (isCopy()) { act('add', { song: slim(s), now: !!playNow, next: !!next }); return; } // a Copy never keeps its own queue: send to the Master
@@ -603,7 +689,7 @@ function renderQueue() {
 let prefetching = null;
 function prefetchNext() {
   const s = queue[0];
-  if (!s || !be || prefetching === s.id) return;
+  if (!s || !be || prefetching === s.id || s.kind === 'yt') return;
   let b; try { b = beOf(s); } catch { return; }
   if (s.kind === 'video' && s.size > 150 * 1048576) return; // large videos: load on demand
   prefetching = s.id;
@@ -621,6 +707,7 @@ async function playNext() {
   await playSong(s, { shortStart: medley.mode === 'short' });
 }
 async function loadSongData(s, prog) {
+  if (s.kind === 'yt') return { kind: 'yt', ytId: s.ytId, title: s.title, artist: s.artist, code: '', lyrics: [], duration: 0 };
   if (!be) throw new Error('ยังไม่ได้เชื่อมต่อคลังเพลง');
   if (WEB_UNPLAYABLE.includes(s.ext)) throw new Error(`ไฟล์ ${s.ext.toUpperCase()} เล่นบนเว็บไม่ได้ ต้องแปลงเป็น MP4 ก่อน (ใช้โปรแกรมบน Windows)`);
   const lb = beOf(s); // the library (Google account) this song belongs to
@@ -667,6 +754,7 @@ async function playSong(s, opts = {}) {
     }
     if (!faded) {
       if (song.kind === 'midi') await engine.playMidi(song);
+      else if (song.kind === 'yt') await playYt(song, startAt);
       else {
         try { await engine.playMedia(song.url, s.kind); }
         catch (err) {
@@ -675,7 +763,7 @@ async function playSong(s, opts = {}) {
           else throw new Error(s.kind === 'video' ? 'เครื่องนี้เล่นวิดีโอไฟล์นี้ไม่ได้ ลองแปลงเป็น MP4 (H.264)' : 'เครื่องนี้เล่นไฟล์เสียงนี้ไม่ได้');
         }
       }
-      if (startAt) engine.time = startAt;
+      if (startAt && song.kind !== 'yt') engine.time = startAt;
     }
     if (opts.mix) engine.setMix(opts.mix); else if (opts.keepMix) engine.setMix(prevMix);
     stopFollow();
@@ -686,7 +774,7 @@ async function playSong(s, opts = {}) {
     if (opts.paused && !engine.paused) engine.togglePause();
     if (opts.key) engine.setKey(opts.key);
     if (opts.rate && opts.rate !== 1) engine.setRate(opts.rate);
-    if (engine.ctx && engine.ctx.state !== 'running') showAudioGate();
+    if (song.kind !== 'yt' && engine.ctx && engine.ctx.state !== 'running') showAudioGate();
     pickBackground();
     history = [s.id, ...history.filter((p) => p !== s.id)].slice(0, 200);
     LS.set('history', history);
@@ -742,7 +830,7 @@ function updateKeyRate(k = engine.key, r = engine.rate) {
   $('ratePct').textContent = Math.round(r * 100) + '%';
   $('keyName').textContent = keyName((current && current.key) || '', k) || '\u00a0';
 }
-function changeKey(d) { engine.setKey(engine.key + d); updateKeyRate(); stage.showOsd('คีย์ ' + (engine.key > 0 ? '+' : '') + engine.key); }
+function changeKey(d) { if (engine.kind === 'yt') { stage.showOsd('คลิป YouTube ปรับคีย์ไม่ได้'); return; } engine.setKey(engine.key + d); updateKeyRate(); stage.showOsd('คีย์ ' + (engine.key > 0 ? '+' : '') + engine.key); }
 function changeRate(d) { engine.setRate(engine.rate + d); updateKeyRate(); stage.showOsd('ความเร็ว ' + Math.round(engine.rate * 100) + '%'); }
 function toggleMelody() {
   save('melodyOn', !settings.melodyOn); engine.setMelody(settings.melodyOn);
@@ -867,9 +955,10 @@ function demote() {
 function showAudioGate() { $('audioGate').textContent = '🔊 แตะเพื่อเปิดเสียง'; $('audioGate').hidden = false; }
 async function openAudioGate() {
   $('audioGate').hidden = true; audioGateShownAt = 0;
+  if (engine.kind === 'yt') { delete $('audioGate').dataset.yt; try { engine.d.yt.playVideo(); } catch { } return; }
   try { await engine.resume(); } catch { }
   const m = $('media');
-  if (engine.kind && engine.kind !== 'midi' && m.paused) m.play().catch(() => { });
+  if ((engine.kind === 'audio' || engine.kind === 'video') && m.paused) m.play().catch(() => { });
 }
 
 /* ---------------- keep sound alive (iPad) ----------------
@@ -879,7 +968,7 @@ let audioGateShownAt = 0;
 try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { } // play even when the iPad is set to silent
 async function keepSoundAlive(why) {
   const ctx = engine.ctx;
-  if (!ctx || isCopy() || !engine.kind || engine.paused) return;
+  if (!ctx || isCopy() || !engine.kind || engine.kind === 'yt' || engine.paused) return;
   if (ctx.state === 'running') { if (!$('audioGate').hidden && audioGateShownAt) { $('audioGate').hidden = true; audioGateShownAt = 0; } return; }
   try { await ctx.resume(); } catch { }
   await new Promise((r) => setTimeout(r, 400));
@@ -889,7 +978,7 @@ async function keepSoundAlive(why) {
     console.warn('[audio] context', ctx.state, why);
   }
   const m = $('media');
-  if (ctx.state === 'running' && engine.kind !== 'midi' && m.paused && !engine.paused) m.play().catch(() => { });
+  if (ctx.state === 'running' && (engine.kind === 'audio' || engine.kind === 'video') && m.paused && !engine.paused) m.play().catch(() => { });
 }
 setInterval(() => keepSoundAlive('watch'), 2000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepSoundAlive('visible'); });
@@ -965,7 +1054,7 @@ async function startRoom() {
     onCmd: (a, args, fromName) => exec(a, args, fromName),
     onChange: renderRoom, onRequest,
     onDenied: () => toast('เครื่อง Master ไม่อนุญาต', { err: true }),
-    onOther: (e) => { if (e === 'pl') loadPlaylists(true); },
+    onOther: (e) => { if (e === 'pl') loadPlaylists(true); if (e === 'fav') loadFavs(true); },
     onCmdFailed: () => toast('ส่งคำสั่งถึงเครื่อง Master ไม่สำเร็จ กำลังเชื่อมต่อใหม่… ลองกดอีกครั้ง', { err: true, ms: 5000 }),
   });
   window.__karaoke = { engine, stage, get library() { return library; }, get medley() { return medley; }, room, act, snapshot, get queue() { return queue; }, get follow() { return follow; }, get current() { return current; }, log: [] };
@@ -1308,7 +1397,7 @@ const curPl = () => playlists.find((p) => p.name === plName) || null;
 function playlistSongs() {
   const pl = curPl(); if (!pl) return [];
   const m = new Map(library.map((s) => [s.id, s]));
-  return pl.items.map((x) => m.get(x.id)).filter(Boolean);
+  return pl.items.map((x) => m.get(x.id) || (String(x.id).startsWith('yt:') ? indexSong(ytSong({ v: x.id.slice(3), title: x.title, channel: x.artist })) : null)).filter(Boolean);
 }
 function renderPlBar() {
   if (!curPl() && playlists.length) { plName = playlists[0].name; LS.set('plName', plName); }
@@ -1706,6 +1795,8 @@ async function init() {
   document.body.dataset.pane = 'lib';
   ROW = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--row')) || 40;
   engine = new Engine($('media'));
+  engine.onYtShow = () => { $('ytBox').hidden = false; };
+  engine.onYtHide = () => { $('ytBox').hidden = true; };
   stage = new Stage(); stage.setTheme(settings.theme);
   pvCtx = $('preview').getContext('2d');
   sizePreview();
@@ -1838,6 +1929,9 @@ function wire() {
   wireGuitar(); wireTuner();
   $('btnQuit').onclick = () => quitApp();
   $('libAdd').onclick = () => addLib();
+  $('ytGo').onclick = () => ytGo();
+  $('ytQ').onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); ytGo(); } };
+  $('ytFavBtn').onclick = () => { $('ytQ').value = ''; ytMode = 'fav'; loadFavs(true); applyFilter(); };
   $('btnImportSheet').onclick = () => importOldSheet();
   $('libSel').onchange = (e) => { libFilter = e.target.value; LS.set('libFilter', libFilter); applyFilter(); };
   $('qsReopen').onclick = () => location.reload();

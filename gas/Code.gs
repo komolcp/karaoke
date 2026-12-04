@@ -8,7 +8,7 @@ const PIN = '1234';            // รหัสผ่านที่ต้อง�
 const MUSIC_FOLDER = 'Karaoke'; // ชื่อโฟลเดอร์เพลงใน My Drive หรือ ID ของโฟลเดอร์ · หลายโฟลเดอร์คั่นด้วยจุลภาค เช่น 'Karaoke, เพลงที่แชร์มา' (ใช้โฟลเดอร์ที่คนอื่นแชร์ให้ได้)
 
 /* ============================================================ */
-const VERSION = '1.7';
+const VERSION = '1.8';
 const SHEET_NAME = 'Songs';
 const HEAD = ['id', 'file', 'folder', 'ext', 'kind', 'size', 'modified', 'code', 'title', 'artist', 'key', 'lyrId', 'curId', 'lrcId', 'status', 'parentId'];
 const FOLDER_SHEET = '_Folders';
@@ -37,6 +37,9 @@ function doGet(e) {
     else if (a === 'pending') out = pendingMeta_(Number(p.limit) || 300, Number(p.offset) || 0);
     else if (a === 'requeue') out = requeue_();
     else if (a === 'chords') out = getChords_(String(p.id || ''));
+    else if (a === 'favs') out = getFavs_();
+    else if (a === 'ytSearch') out = ytSearch_(String(p.q || ''));
+    else if (a === 'ytInfo') out = ytInfo_(String(p.v || ''));
     else if (a === 'playlists') out = getPlaylists_();
     else throw new Error('ไม่รู้จักคำสั่ง ' + a);
   } catch (err) {
@@ -59,6 +62,7 @@ function doPost(e) {
       else if (b.a === 'plDelete') out = deletePlaylist_(String(b.name || ''));
       else if (b.a === 'plRename') out = renamePlaylist_(String(b.from || ''), String(b.to || '').trim());
       else if (b.a === 'meta') out = saveMeta_(b.items || []);
+      else if (b.a === 'favSet') out = setFavs_(b.items || [], String(b.by || ''));
       else if (b.a === 'importSheet') out = importSheet_(String(b.src || ''));
       else if (b.a === 'chordSet') out = setChords_(String(b.id || ''), String(b.chords || ''), String(b.title || ''), String(b.by || ''));
       else throw new Error('ไม่รู้จักคำสั่ง ' + b.a);
@@ -195,6 +199,64 @@ function importSheet_(src) {
   if (added || matched) bumpStamp_();
   let left = 0; for (const r of rows) if (r[C.status] === 'pending') left++;
   return { ok: true, matched, added, total: all.length - 1, pending: left };
+}
+
+/* ---------------- favourites (stars), shared by every device: sheet "Favorites" ---------------- */
+const FAV_SHEET = 'Favorites', FAV_HEAD = ['id', 'title', 'artist', 'kind', 'extra', 'by', 'added'];
+function favSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(FAV_SHEET);
+  if (!sh) { sh = ss.insertSheet(FAV_SHEET); sh.getRange(1, 1, 1, FAV_HEAD.length).setValues([FAV_HEAD]).setFontWeight('bold'); sh.getRange('A:A').setNumberFormat('@'); }
+  return sh;
+}
+function getFavs_() {
+  const rows = readAll_(favSheet_(), FAV_HEAD.length);
+  return { items: rows.filter((r) => r[0]).map((r) => ({ id: String(r[0]), title: String(r[1]), artist: String(r[2]), kind: String(r[3]), extra: String(r[4] || '') })) };
+}
+/** items = [{id, on, title, artist, kind, extra}] */
+function setFavs_(items, by) {
+  const sh = favSheet_();
+  const rows = readAll_(sh, FAV_HEAD.length);
+  const at = {}; rows.forEach((r, i) => (at[String(r[0])] = i));
+  const now = new Date().toISOString();
+  let keep = rows;
+  const drop = {};
+  for (const it of items) {
+    const id = String(it.id || ''); if (!id) continue;
+    if (it.on === false) { drop[id] = 1; continue; }
+    delete drop[id];
+    const row = [id, String(it.title || '').slice(0, 200), String(it.artist || '').slice(0, 200), String(it.kind || ''), String(it.extra || '').slice(0, 500), by.slice(0, 60), now];
+    if (at[id] !== undefined) keep[at[id]] = row; else { at[id] = keep.length; keep.push(row); }
+  }
+  keep = keep.filter((r) => r[0] && !drop[String(r[0])]);
+  if (keep.length) sh.getRange(2, 1, keep.length, FAV_HEAD.length).setValues(keep);
+  if (rows.length > keep.length) sh.getRange(2 + keep.length, 1, rows.length - keep.length, FAV_HEAD.length).clearContent();
+  return { ok: true, count: keep.length };
+}
+
+/* ---------------- YouTube: search (YouTube Data API advanced service) and clip info ---------------- */
+function unesc_(t) { return String(t || '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>'); }
+function ytSearch_(q) {
+  q = q.trim(); if (!q) return { items: [] };
+  if (typeof YouTube === 'undefined') throw new Error('ยังไม่ได้เปิดบริการ YouTube ใน Apps Script: ที่เมนูซ้าย Services (บริการ) กด + แล้วเลือก YouTube Data API v3 → Add จากนั้น Deploy เวอร์ชันใหม่');
+  const props = PropertiesService.getScriptProperties();
+  const day = new Date().toISOString().slice(0, 10), key = 'yt:' + day;
+  const used = Number(props.getProperty(key) || 0);
+  if (used >= 95) throw new Error('ค้นหา YouTube ครบโควตาวันนี้แล้ว (ประมาณ 100 ครั้งต่อวัน) – วางลิงก์คลิปแทนได้');
+  const res = YouTube.Search.list('snippet', { q: q, type: 'video', maxResults: 25, videoEmbeddable: 'true', regionCode: 'TH', relevanceLanguage: 'th', safeSearch: 'moderate' });
+  props.setProperty(key, String(used + 1));
+  const items = (res.items || []).filter((x) => x.id && x.id.videoId).map((x) => ({
+    v: x.id.videoId, title: unesc_(x.snippet.title), channel: unesc_(x.snippet.channelTitle),
+    thumb: (x.snippet.thumbnails && (x.snippet.thumbnails.medium || x.snippet.thumbnails.default) || {}).url || '',
+  }));
+  return { items: items, left: Math.max(0, 95 - used - 1) };
+}
+function ytInfo_(v) {
+  if (!/^[\w-]{11}$/.test(v)) throw new Error('ลิงก์ YouTube ไม่ถูกต้อง');
+  const r = UrlFetchApp.fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + v), { muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) throw new Error('เปิดคลิปนี้ไม่ได้ (คลิปส่วนตัว ถูกลบ หรือเจ้าของปิดการฝัง)');
+  const j = JSON.parse(r.getContentText());
+  return { item: { v: v, title: String(j.title || v), channel: String(j.author_name || ''), thumb: String(j.thumbnail_url || '') } };
 }
 
 /* ---------------- guitar chords edited by users (sheet "Chords": one row per song) ---------------- */

@@ -27,6 +27,7 @@
     <button data-f="video">วิดีโอ</button>
     <button data-f="fav">★ โปรด</button>
     <button data-f="pl">📂 Playlist</button>
+    <button data-f="yt" class="t-ytab">▶ YouTube</button>
     <button data-f="hist">ล่าสุด</button>
   </nav>
   <div class="topbtns">
@@ -38,6 +39,11 @@
 
 <main class="layout" id="layout">
   <section class="library pane" data-pane="lib">
+    <div class="plbar ytbar" id="ytBar" hidden>
+      <input id="ytQ" placeholder="ค้นหาชื่อเพลงบน YouTube หรือวางลิงก์คลิป" autocomplete="off" data-lpignore="true">
+      <button id="ytGo" class="primary">ค้นหา</button>
+      <button id="ytFavBtn" title="คลิปที่กดดาวไว้">★ คลิปโปรด</button>
+    </div>
     <div class="plbar" id="plBar" hidden>
       <select id="plSel" aria-label="เลือก Playlist"></select>
       <button id="plQueue" class="primary" title="ใส่ทุกเพลงใน Playlist นี้เข้าคิว">▶ ใส่ทั้งหมดเข้าคิว</button>
@@ -60,6 +66,7 @@
   <aside class="side">
     <div class="preview" id="previewBox">
       <canvas id="preview" width="960" height="540"></canvas>
+      <div id="ytBox" class="ytbox" hidden></div>
       <div class="pv-tools">
         <button id="btnTV" title="เปิดจอเนื้อร้องในหน้าต่างใหม่ ลากไปจอทีวี (F10)">📺<span class="lbl"> จอที่สอง</span></button>
         <button id="btnFull" title="เต็มจอ (F11)">⛶</button>

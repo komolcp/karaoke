@@ -97,7 +97,10 @@ function makeGas(codePath, driveIn, statePath) {
     SpreadsheetApp: { getActiveSpreadsheet: () => ss, getUi: () => { throw new Error('no ui'); },
       openById: (id) => { const o = others[id]; if (!o) throw new Error('not found'); return { getSheetByName: (n) => (o[n] ? { getDataRange: () => ({ getValues: () => o[n].map((r) => r.slice()) }) } : null), getSheets: () => Object.values(o).map((d) => ({ getDataRange: () => ({ getValues: () => d.map((r) => r.slice()) }) })) }; } },
     UrlFetchApp: {
-      fetch: (url, o = {}) => { stats.fetches++; return resp(drive.handle('GET', url, o.headers || {})); },
+      fetch: (url, o = {}) => {
+        if (/youtube\.com\/oembed/.test(url)) { const v = decodeURIComponent(url).match(/v=([\w-]{11})/)[1]; return v.startsWith('BAD') ? resp({ status: 404, body: Buffer.from('Not Found') }) : resp({ status: 200, body: Buffer.from(JSON.stringify({ title: 'คลิปลิงก์ ' + v, author_name: 'ช่องลิงก์', thumbnail_url: '' })) }); }
+        stats.fetches++; return resp(drive.handle('GET', url, o.headers || {}));
+      },
       fetchAll: (reqs) => reqs.map((q) => { stats.fetches++; return resp(drive.handle('GET', q.url, q.headers || {})); }),
     },
     Drive: { Files: { get: (id) => { const f = drive.byId.get(id); if (!f) throw new Error('nf'); return { id: f.id, name: f.name }; }, list: (o) => {
@@ -107,6 +110,7 @@ function makeGas(codePath, driveIn, statePath) {
       stats.listCalls++;
       return JSON.parse(r.body.toString());
     } } },
+    YouTube: { Search: { list: (part, o) => { stats.ytSearch = (stats.ytSearch || 0) + 1; return { items: ['aaaaaaaaaa1', 'bbbbbbbbbb2', 'cccccccccc3'].map((v, i) => ({ id: { videoId: v }, snippet: { title: `${o.q} คาราโอเกะ &amp; ${i + 1}`, channelTitle: 'ช่อง' + (i + 1), thumbnails: { medium: { url: '' } } } })) }; } } },
     ScriptApp: { getOAuthToken: () => 'tok-123', newTrigger: () => chain, getProjectTriggers: () => [], deleteTrigger() { } },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => state.props[k] ?? null, setProperty: (k, v) => { state.props[k] = String(v); } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() { } }) },

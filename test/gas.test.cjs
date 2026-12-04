@@ -162,5 +162,15 @@ const TMP = path.join(SRC_ROOT, '..', 'drive-inc');
   assert.strictEqual(JSON.parse(gas.doGet({ pin: '1234', a: 'chords', id: emk.id })).chords, '4:Ebm 8:Bbm');
   post({ a: 'chordSet', id: emk.id, chords: '', by: 'คอม' });
   assert.strictEqual(JSON.parse(gas.doGet({ pin: '1234', a: 'chords', id: emk.id })).chords, '');
+  // favourites + YouTube
+  assert.ok(post({ a: 'favSet', by: 'คอม', items: [{ id: emk.id, on: true, title: emk.title, kind: 'midi' }, { id: 'yt:aaaaaaaaaa1', on: true, title: 'คลิป', artist: 'ช่อง', kind: 'yt', extra: '{"v":"aaaaaaaaaa1"}' }] }).ok);
+  let fv = JSON.parse(gas.doGet({ pin: '1234', a: 'favs' })).items; assert.deepStrictEqual(fv.map((x) => x.id), [emk.id, 'yt:aaaaaaaaaa1']);
+  post({ a: 'favSet', by: 'ไอแพด', items: [{ id: emk.id, on: false }] });
+  fv = JSON.parse(gas.doGet({ pin: '1234', a: 'favs' })).items; assert.deepStrictEqual(fv.map((x) => x.id), ['yt:aaaaaaaaaa1']);
+  const ys = JSON.parse(gas.doGet({ pin: '1234', a: 'ytSearch', q: 'ลำเพลิน' }));
+  assert.strictEqual(ys.items.length, 3); assert.ok(ys.items[0].title.includes('& 1'), 'html entities decoded');
+  assert.strictEqual(JSON.parse(gas.doGet({ pin: '1234', a: 'ytInfo', v: 'dQw4w9WgXcQ' })).item.title, 'คลิปลิงก์ dQw4w9WgXcQ');
+  assert.match(gas.doGet({ pin: '1234', a: 'ytInfo', v: 'BADBADBADBA' }), /เปิดคลิปนี้ไม่ได้/);
+  console.log('favourites + youtube OK');
   console.log('ALL GAS TESTS PASSED');
 })().catch((e) => { console.error(e); process.exit(1); });

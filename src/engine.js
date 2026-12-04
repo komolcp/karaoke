@@ -42,11 +42,13 @@ class Deck {
     this.seq.eventHandler.addEvent('songEnded', 'k-end-' + this.name, () => { if (this.kind === 'midi') this.e._ended(this); });
   }
   stop() {
+    if (this.kind === 'yt' && this.yt) { try { this.yt.stopVideo(); } catch { } try { this.yt.setVolume(100); } catch { } this.e.onYtHide && this.e.onYtHide(); }
     if (this.kind === 'midi' && this.seq) { try { this.seq.pause(); } catch { } try { this.synth.stopAll(true); } catch { } }
     if (this.media.getAttribute('src')) { this.media.pause(); this.media.removeAttribute('src'); this.media.load(); }
     this.kind = null;
   }
   get time() {
+    if (this.kind === 'yt') { try { return this.yt.getCurrentTime() || 0; } catch { return 0; } }
     if (this.kind === 'midi') return this.seq.currentTime; // audio clock; the app smooths it for display (the library's high-res time can run ahead and snap back on iPad)
     if (this.kind) return this.media.currentTime;
     return 0;
@@ -198,13 +200,28 @@ export class Engine {
     await this._mediaOn(this.d, url, kind, 0);
   }
 
+  /** play a YouTube clip in the official player (its sound does not pass through Web Audio: no key, EQ or mixer) */
+  async playYouTube(player, videoId, startAt = 0) {
+    const gen = ++this.gen;
+    this.stop();
+    if (gen !== this.gen) throw new Error('superseded');
+    const dk = this.d;
+    dk.kind = 'yt'; dk.yt = player;
+    this.onYtShow && this.onYtShow();
+    player.setVolume(100);
+    player.loadVideoById({ videoId, startSeconds: startAt || 0 });
+    this.setRate(this.rate);
+  }
+  /** the YouTube player reported that the clip finished */
+  ytEnded() { const dk = this.d; if (dk && dk.kind === 'yt') this._ended(dk); }
+
   /**
    * Fade from the current song into a new one on the other deck.
    * next = {kind:'midi', song} | {kind:'audio'|'video', url}. Returns false if not possible (caller plays normally).
    */
   async crossfade(next, fadeSec, startAt = 0) {
     const old = this.d;
-    if (!old || !old.kind) return false;
+    if (!old || !old.kind || old.kind === 'yt' || next.kind === 'yt') return false; // a YouTube clip cannot overlap
     if (next.kind === 'midi' && !this.canOverlapMidi) return false;
     const gen = ++this.gen;
     const nd = this.decks[old === this.decks[0] ? 1 : 0];
@@ -225,6 +242,10 @@ export class Engine {
   /** fade the current song out (used when an overlap isn't possible) */
   fadeOut(sec) {
     if (!this.d || !this.d.kind) return Promise.resolve();
+    if (this.d.kind === 'yt') { // step the player's own volume down
+      const p = this.d.yt, steps = Math.max(1, Math.round(sec * 10));
+      return new Promise((r) => { let k = 0; const iv = setInterval(() => { k++; try { p.setVolume(Math.max(0, 100 - (100 * k) / steps)); } catch { } if (k >= steps) { clearInterval(iv); r(); } }, 100); });
+    }
     const g = this.d.gain.gain, t = this.ctx.currentTime;
     g.cancelScheduledValues(t); g.setValueAtTime(g.value || 1, t); g.linearRampToValueAtTime(0.0001, t + sec);
     return new Promise((r) => setTimeout(r, sec * 1000));
@@ -233,27 +254,32 @@ export class Engine {
   get time() { return this.d ? this.d.time : 0; }
   set time(t) {
     const dk = this.d; if (!dk || !dk.kind) return;
+    if (dk.kind === 'yt') { try { dk.yt.seekTo(t, true); } catch { } return; }
     if (dk.kind === 'midi') { dk.seq.currentTime = t; setTimeout(() => { this.applyKey(dk); this.applyChannels(dk); }, 100); }
     else dk.media.currentTime = t;
   }
   get duration() {
     const dk = this.d; if (!dk || !dk.kind) return 0;
     if (dk.kind === 'midi') return dk.seq.duration || 0;
+    if (dk.kind === 'yt') { try { return dk.yt.getDuration() || 0; } catch { return 0; } }
     return isFinite(dk.media.duration) ? dk.media.duration : 0;
   }
   get paused() {
     const dk = this.d; if (!dk || !dk.kind) return true;
+    if (dk.kind === 'yt') { try { const st = dk.yt.getPlayerState(); return st === 2 || st === 0 || st === 5; } catch { return true; } }
     return dk.kind === 'midi' ? dk.seq.paused : dk.media.paused;
   }
   togglePause() {
     const dk = this.d; if (!dk || !dk.kind) return;
     if (dk.kind === 'midi') { dk.seq.paused ? dk.seq.play() : dk.seq.pause(); }
+    else if (dk.kind === 'yt') { this.paused ? dk.yt.playVideo() : dk.yt.pauseVideo(); }
     else { dk.media.paused ? dk.media.play() : dk.media.pause(); }
   }
 
   setKey(k) { this.key = Math.max(-12, Math.min(12, k)); this.applyKey(); }
   applyKey(dk = this.d) {
     if (!dk) return;
+    if (dk.kind === 'yt') return; // YouTube: key cannot change
     if (dk.kind === 'midi') {
       const chans = dk.synth.midiChannels || [];
       for (let c = 0; c < chans.length; c++) {
@@ -266,6 +292,7 @@ export class Engine {
     this.rate = Math.max(0.5, Math.min(1.5, Math.round(r * 100) / 100));
     const dk = this.d; if (!dk || !dk.kind) return;
     if (dk.kind === 'midi') dk.seq.playbackRate = this.rate;
+    else if (dk.kind === 'yt') { try { const ok = dk.yt.getAvailablePlaybackRates() || [1]; const r = ok.reduce((a, b) => (Math.abs(b - this.rate) < Math.abs(a - this.rate) ? b : a), 1); dk.yt.setPlaybackRate(r); } catch { } }
     else { dk.media.playbackRate = this.rate; if (dk.st) dk.st.playbackRate.value = this.rate; }
   }
   setMelody(on, vol) {
