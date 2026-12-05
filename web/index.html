@@ -68,6 +68,7 @@
       <canvas id="preview" width="960" height="540"></canvas>
       <div id="ytBox" class="ytbox" hidden></div>
       <div class="pv-tools">
+        <button id="btnLyr" title="เนื้อเพลงทั้งเพลงจากเพลง MIDI ชื่อเดียวกันในคลัง" hidden>📄<span class="lbl"> เนื้อเพลง</span></button>
         <button id="btnTV" title="เปิดจอเนื้อร้องในหน้าต่างใหม่ ลากไปจอทีวี (F10)">📺<span class="lbl"> จอที่สอง</span></button>
         <button id="btnFull" title="เต็มจอ (F11)">⛶</button>
       </div>
@@ -379,6 +380,17 @@
       <div class="tn-strings" id="tnStrings"></div>
       <label class="tn-auto"><input type="checkbox" id="tnAuto" checked> จับสายเอง (ปิดแล้วกดเลือกสาย)</label>
       <p class="hint" id="tnMsg">ดีดทีละสายใกล้ ๆ ไมโครโฟน · กดปุ่มสายค้างไว้เพื่อฟังเสียงอ้างอิง</p>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="lyricsModal" hidden>
+  <div class="sheet">
+    <div class="sheet-head"><h2>📄 เนื้อเพลง <small id="lyTitle"></small></h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-body">
+      <div id="lyPick" class="ly-pick"></div>
+      <div id="lyText" class="ly-text"></div>
+      <p class="hint">เนื้อเพลงจากเพลง MIDI ในคลังที่ชื่อตรงกับคลิป (อาจเป็นคนละเวอร์ชันกับคลิป จึงแสดงเป็นหน้ากระดาษ ไม่วิ่งตามจังหวะ)</p>
     </div>
   </div>
 </div>

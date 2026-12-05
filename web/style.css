@@ -523,3 +523,10 @@ body { grid-template-rows: 64px 1fr auto; }
 .tabs .t-ytab { color: #ff6b6b; }
 .pv-tools { z-index: 3; }
 .ico-power { vertical-align: -0.15em; }
+
+/* lyrics sheet (v2.8.2) */
+.ly-pick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.ly-pick button.on { background: #1f8bff; color: #fff; }
+.ly-text { white-space: pre-line; font-size: 22px; line-height: 1.75; max-height: 60vh; overflow: auto; background: #070914; border-radius: 10px; padding: 14px 18px; }
+.ly-text p { margin: 0 0 4px; }
+.ly-text .gap { height: 14px; }

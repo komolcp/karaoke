@@ -10,7 +10,7 @@ const FAKE_YT = `window.YT = { Player: class {
     this.iv = setInterval(() => { const n = performance.now(); if (this.st === 1) { this.t += (n - this.last) / 1000 * this.rate; if (this.t >= 12) { this.st = 0; clearInterval(this.iv); this.o.events.onStateChange({ data: 0 }); } } this.last = n; }, 100); }
   getDuration() { return 12; } getCurrentTime() { return this.t; } getPlayerState() { return this.st; }
   playVideo() { this.st = 1; this.last = performance.now(); this.o.events.onStateChange({ data: 1 }); } pauseVideo() { this.st = 2; this.o.events.onStateChange({ data: 2 }); }
-  stopVideo() { this.st = 5; clearInterval(this.iv); } seekTo(t) { this.t = t; } setVolume(v) { this.vol = v; } setPlaybackRate(r) { this.rate = r; } getAvailablePlaybackRates() { return [0.5, 0.75, 1, 1.25, 1.5]; } } };
+  stopVideo() { this.st = 5; clearInterval(this.iv); } seekTo(t) { this.t = t; } setVolume(v) { this.vol = v; } mute() { this.muted = true; } unMute() { this.muted = false; } isMuted() { return !!this.muted; } getPlaybackRate() { return this.rate; } setPlaybackRate(r) { this.rate = r; } getAvailablePlaybackRates() { return [0.5, 0.75, 1, 1.25, 1.5]; } } };
   window.onYouTubeIframeAPIReady && window.onYouTubeIframeAPIReady();`;
 async function dev(browser, opts, name) {
   const ctx = await browser.newContext(opts);
@@ -62,6 +62,25 @@ const titles = (p) => p.$$eval('.vrow', (r) => r.filter((x) => x.style.display !
   const mq = await A.evaluate(() => window.__karaoke.queue.map((x) => x.title)); console.log('master queue:', JSON.stringify(mq));
   assert.ok(mq.includes('จากไอแพด'));
   await B.evaluate(() => { const s = window.__karaoke.library.find((x) => x.kind === 'audio'); document.querySelector('[data-f="all"]').click(); return s.title; });
+  // 5b) copy shows the same clip, muted, in step with the master; pause and seek follow
+  await A.evaluate(() => { const K = window.__karaoke; K.act('add', { now: true, song: { id: 'yt:eeeeeeeeee5', ytId: 'eeeeeeeeee5', kind: 'yt', ext: 'yt', title: 'ใจสั่งมาว่าฮักเจ้า - เบียร์ พร้อมพงษ์ คาราโอเกะ (Official)', artist: 'ช่องดัง' } }); });
+  await B.waitForTimeout(4000);
+  console.log('DBG master:', await A.evaluate(() => [window.__karaoke.current && window.__karaoke.current.title, window.__karaoke.engine.kind]), 'copy:', await B.evaluate(() => [window.__karaoke.follow.song && window.__karaoke.follow.song.title, window.__karaoke.follow.yt && window.__karaoke.follow.yt.v, document.getElementById('ytBox').hidden, [...document.querySelectorAll('.toast')].map((x) => x.textContent).join('|')]));
+  await B.waitForFunction(() => !document.getElementById('ytBox').hidden && window.__karaoke.follow.yt && window.__karaoke.follow.yt.v === 'eeeeeeeeee5', null, { timeout: 15000 });
+  await B.waitForTimeout(2500);
+  const sy = async () => ({ a: await A.evaluate(() => window.__karaoke.engine.time), b: await B.evaluate(() => window.__karaoke.follow.yt.getCurrentTime()), muted: await B.evaluate(() => window.__karaoke.follow.yt.isMuted()), bst: await B.evaluate(() => window.__karaoke.follow.yt.getPlayerState()) });
+  let x = await sy(); console.log('copy clip:', JSON.stringify(x)); assert.ok(x.muted && Math.abs(x.a - x.b) < 1.5, 'copy muted and in step');
+  await A.click('#btnPlay'); await B.waitForTimeout(2500); x = await sy(); console.log('after pause:', JSON.stringify(x)); assert.strictEqual(x.bst, 2);
+  await A.click('#btnPlay'); await A.evaluate(() => window.__karaoke.act('seek', { t: 1 })); await B.waitForTimeout(3000); x = await sy(); console.log('after seek:', JSON.stringify(x)); assert.ok(Math.abs(x.a - x.b) < 1.5);
+  // lyrics sheet from the MIDI song with the same name
+  await B.evaluate(() => { document.body.dataset.pane = 'stage'; });
+  assert.ok(!(await B.evaluate(() => document.getElementById('btnLyr').hidden)), 'lyrics button shown for a clip');
+  await B.evaluate(() => document.getElementById('btnLyr').click());
+  await B.waitForFunction(() => document.querySelectorAll('#lyText p').length > 5, null, { timeout: 15000 });
+  console.log('lyrics sheet:', await B.evaluate(() => [document.getElementById('lyPick').innerText, [...document.querySelectorAll('#lyText p')].slice(0, 3).map((p) => p.textContent).join(' / ')]));
+  await B.screenshot({ path: OUT + '/yt-lyrics.png' });
+  await B.evaluate(() => (document.getElementById('lyricsModal').hidden = true));
+  await A.evaluate(() => window.__karaoke.act('next', {}));
   // 6) clip ends -> blocked clip is skipped with a message -> MP3 plays
   await A.waitForFunction(() => window.__karaoke.engine.kind === 'audio' && window.__karaoke.current, null, { timeout: 30000 });
   const msgs = await A.evaluate(() => [...document.querySelectorAll('.toast')].map((x) => x.textContent).join(' | '));

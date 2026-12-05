@@ -208,7 +208,7 @@ export class Engine {
     const dk = this.d;
     dk.kind = 'yt'; dk.yt = player;
     this.onYtShow && this.onYtShow();
-    player.setVolume(100);
+    player.setVolume(100); try { player.unMute(); } catch { }
     player.loadVideoById({ videoId, startSeconds: startAt || 0 });
     this.setRate(this.rate);
   }
