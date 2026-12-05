@@ -8,7 +8,7 @@ const PIN = '1234';            // รหัสผ่านที่ต้อง�
 const MUSIC_FOLDER = 'Karaoke'; // ชื่อโฟลเดอร์เพลงใน My Drive หรือ ID ของโฟลเดอร์ · หลายโฟลเดอร์คั่นด้วยจุลภาค เช่น 'Karaoke, เพลงที่แชร์มา' (ใช้โฟลเดอร์ที่คนอื่นแชร์ให้ได้)
 
 /* ============================================================ */
-const VERSION = '1.8';
+const VERSION = '1.8.1';
 const SHEET_NAME = 'Songs';
 const HEAD = ['id', 'file', 'folder', 'ext', 'kind', 'size', 'modified', 'code', 'title', 'artist', 'key', 'lyrId', 'curId', 'lrcId', 'status', 'parentId'];
 const FOLDER_SHEET = '_Folders';
@@ -243,13 +243,27 @@ function ytSearch_(q) {
   const day = new Date().toISOString().slice(0, 10), key = 'yt:' + day;
   const used = Number(props.getProperty(key) || 0);
   if (used >= 95) throw new Error('ค้นหา YouTube ครบโควตาวันนี้แล้ว (ประมาณ 100 ครั้งต่อวัน) – วางลิงก์คลิปแทนได้');
-  const res = YouTube.Search.list('snippet', { q: q, type: 'video', maxResults: 25, videoEmbeddable: 'true', regionCode: 'TH', relevanceLanguage: 'th', safeSearch: 'moderate' });
+  let res;
+  try { res = YouTube.Search.list('snippet', { q: q, type: 'video', maxResults: 25, videoEmbeddable: 'true', regionCode: 'TH', relevanceLanguage: 'th', safeSearch: 'moderate' }); }
+  catch (e) {
+    const m = String(e && e.message || e);
+    if (/permission|youtube\.readonly|insufficient/i.test(m)) throw new Error('Apps Script ยังไม่ได้รับสิทธิ์อ่าน YouTube: เปิดโปรเจกต์ Apps Script → ตรวจว่า appsscript.json เป็นไฟล์ใหม่ (มี youtube.readonly) → เลือกฟังก์ชัน testYouTube แล้วกด Run → กดอนุญาตสิทธิ์ → Deploy เวอร์ชันใหม่');
+    if (/has not been used|disabled|accessNotConfigured/i.test(m)) throw new Error('ยังไม่ได้เปิด YouTube Data API v3: ที่เมนูซ้าย Services (บริการ) กด + เลือก YouTube Data API v3 → Add แล้วกด Run testYouTube 1 ครั้ง');
+    throw e;
+  }
   props.setProperty(key, String(used + 1));
   const items = (res.items || []).filter((x) => x.id && x.id.videoId).map((x) => ({
     v: x.id.videoId, title: unesc_(x.snippet.title), channel: unesc_(x.snippet.channelTitle),
     thumb: (x.snippet.thumbnails && (x.snippet.thumbnails.medium || x.snippet.thumbnails.default) || {}).url || '',
   }));
   return { items: items, left: Math.max(0, 95 - used - 1) };
+}
+/** กด Run ฟังก์ชันนี้ใน Apps Script 1 ครั้ง เพื่อให้สิทธิ์อ่าน YouTube และทดสอบการค้นหา */
+function testYouTube() {
+  const r = YouTube.Search.list('snippet', { q: 'คาราโอเกะ', type: 'video', maxResults: 3, videoEmbeddable: 'true' });
+  const msg = 'ค้นหา YouTube ได้แล้ว: ' + (r.items || []).map((x) => unesc_(x.snippet.title)).join(' | ') + '\nขั้นต่อไป: Deploy → จัดการการทำให้ใช้งานได้ → ✎ → เวอร์ชันใหม่';
+  Logger.log(msg);
+  try { SpreadsheetApp.getUi().alert(msg); } catch (e) { }
 }
 function ytInfo_(v) {
   if (!/^[\w-]{11}$/.test(v)) throw new Error('ลิงก์ YouTube ไม่ถูกต้อง');

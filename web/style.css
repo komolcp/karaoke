@@ -522,3 +522,4 @@ body { grid-template-rows: 64px 1fr auto; }
 .t-yt { background: #c4302b !important; color: #fff !important; }
 .tabs .t-ytab { color: #ff6b6b; }
 .pv-tools { z-index: 3; }
+.ico-power { vertical-align: -0.15em; }

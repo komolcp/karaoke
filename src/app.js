@@ -11,7 +11,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.8.0';
+const APP_VERSION = '2.8.1';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -1235,9 +1235,11 @@ async function loadDefaultSf() {
       const buf = await fetchSoundfont();
       await engine.loadSoundfont(buf);
       sfLoaded = 'default';
+      if (/เสียงดนตรี/.test(loadingMsg || '')) loadingMsg = null; // background download finished
       return true;
     } catch (e) {
       console.error('soundfont', e);
+      if (/เสียงดนตรี/.test(loadingMsg || '')) loadingMsg = null;
       if (k === 2) { toast('โหลดชุดเสียง MIDI ไม่สำเร็จ: ' + e.message + ' (จะลองใหม่เมื่อเล่นเพลง MIDI)', { err: true, ms: 8000 }); return false; }
       await new Promise((r) => setTimeout(r, 3000 * (k + 1)));
     }
