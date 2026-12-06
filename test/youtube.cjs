@@ -22,7 +22,7 @@ async function dev(browser, opts, name) {
   return p;
 }
 const sheet = () => JSON.parse(fs.readFileSync(OUT + '/st.json', 'utf8')).sheets;
-const titles = (p) => p.evaluate(() => (!document.getElementById('ytGrid').hidden ? [...document.querySelectorAll('.ytcard b')].map((x) => x.textContent) : [...document.querySelectorAll('.vrow')].filter((x) => x.style.display !== 'none').map((x) => x.querySelector('.c-title').textContent)));
+const titles = (p) => p.evaluate(() => (!document.getElementById('ytGrid').hidden ? [...document.querySelectorAll('.ytitem .ti')].map((x) => x.textContent) : [...document.querySelectorAll('.vrow')].filter((x) => x.style.display !== 'none').map((x) => x.querySelector('.c-title').textContent)));
 (async () => {
   const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
   const A = await dev(browser, { viewport: { width: 1366, height: 860 } }, 'คอม');
@@ -34,10 +34,23 @@ const titles = (p) => p.evaluate(() => (!document.getElementById('ytGrid').hidde
   await A.click('[data-f="yt"]'); await A.fill('#ytQ', 'ลำเพลิน'); await A.press('#ytQ', 'Enter');
   await A.waitForFunction(() => /ผลค้นหา YouTube 3/.test(document.getElementById('libCount').textContent), null, { timeout: 10000 });
   console.log('search:', JSON.stringify(await titles(A)));
-  assert.strictEqual(await A.$$eval('.ytcard img', (i) => i.filter((x) => /i\.ytimg\.com\/vi\/aaaaaaaaaa1/.test(x.src)).length), 1, 'cover image shown');
+  assert.strictEqual(await A.$$eval('.ytitem img', (i) => i.filter((x) => /i\.ytimg\.com\/vi\/aaaaaaaaaa1/.test(x.src)).length), 1, 'cover image shown');
+  const det = await A.evaluate(() => [...document.querySelectorAll('.ytitem')].map((c) => [c.querySelector('.dur') && c.querySelector('.dur').textContent, c.querySelector('.meta').textContent, c.querySelector('.cn').textContent, c.querySelector('.desc').textContent]));
+  console.log('details:', JSON.stringify(det[0])); assert.strictEqual(det[0][0], '4:10'); assert.ok(/ดู 1.2 แสน ครั้ง • \d+ ปีที่แล้ว/.test(det[0][1]), 'views + age');
   await A.screenshot({ path: OUT + '/yt-grid.png' });
-  await A.click('.ytcard .fav'); await A.waitForTimeout(1200);
+  await A.click('.ytitem .fav'); await A.waitForTimeout(1200);
   assert.ok((sheet().Favorites || []).some((r) => r[0] === 'yt:aaaaaaaaaa1'), 'youtube star in sheet');
+  // 2b) clicking a clip adds it to the END of the queue (does not play it now)
+  await A.evaluate(() => { const K = window.__karaoke; K.act('add', { song: K.library.find((s) => s.kind === 'midi') }); });
+  await A.waitForFunction(() => window.__karaoke.engine.kind === 'midi', null, { timeout: 60000 });
+  await A.evaluate(() => { const K = window.__karaoke; K.act('add', { song: K.library.find((s) => s.kind === 'audio') }); });
+  await A.waitForTimeout(500);
+  await A.click('.ytitem:nth-child(2) .th'); await A.waitForTimeout(800);
+  const qq = await A.evaluate(() => [window.__karaoke.engine.kind, window.__karaoke.queue.map((x) => x.title)]);
+  console.log('after click:', JSON.stringify(qq)); assert.strictEqual(qq[0], 'midi'); assert.ok(/& 2/.test(qq[1][qq[1].length - 1]), 'clip at the end of the queue');
+  await A.click('.ytitem:nth-child(3) .n'); await A.waitForTimeout(800);
+  const q2 = await A.evaluate(() => window.__karaoke.queue.map((x) => x.title)); console.log('after insert:', JSON.stringify(q2)); assert.ok(/& 3/.test(q2[0]), 'insert = next');
+  await A.evaluate(() => { const K = window.__karaoke; K.act('clear', {}); K.act('stop', {}); }); await A.waitForTimeout(500);
   // 3) paste a link
   await A.fill('#ytQ', 'https://youtu.be/dQw4w9WgXcQ?si=x'); await A.click('#ytGo');
   await A.waitForFunction(() => /ผลค้นหา YouTube 1/.test(document.getElementById('libCount').textContent), null, { timeout: 10000 });

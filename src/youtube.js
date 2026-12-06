@@ -45,8 +45,33 @@ export function parseYouTube(text) {
 export const isYouTubeLink = (t) => /youtu\.?be/i.test(String(t || ''));
 
 /** a YouTube clip as a song for the list / queue / playlists */
-export function ytSong({ v, title, channel, thumb }) {
-  return { id: 'yt:' + v, ytId: v, kind: 'yt', ext: 'yt', code: '', title: title || 'YouTube ' + v, artist: channel || 'YouTube', key: '', thumb: thumb || ytThumb(v), folder: 'YouTube' };
+export function ytSong({ v, title, channel, thumb, dur, views, published, desc }) {
+  return { id: 'yt:' + v, ytId: v, kind: 'yt', ext: 'yt', code: '', title: title || 'YouTube ' + v, artist: channel || 'YouTube', key: '', thumb: thumb || ytThumb(v), folder: 'YouTube',
+    duration: dur || 0, views: views || 0, published: published || '', desc: desc || '' };
+}
+/* YouTube-style numbers in Thai */
+export function fmtViews(n) {
+  if (!n) return '';
+  const f = (x, u) => (x >= 10 ? Math.round(x) : Math.round(x * 10) / 10) + ' ' + u;
+  if (n < 1000) return 'ดู ' + n + ' ครั้ง';
+  if (n < 1e4) return 'ดู ' + f(n / 1e3, 'พัน') + ' ครั้ง';
+  if (n < 1e5) return 'ดู ' + f(n / 1e4, 'หมื่น') + ' ครั้ง';
+  if (n < 1e6) return 'ดู ' + f(n / 1e5, 'แสน') + ' ครั้ง';
+  return 'ดู ' + f(n / 1e6, 'ล้าน') + ' ครั้ง';
+}
+export function fmtAgo(iso) {
+  const t = Date.parse(iso); if (!t) return '';
+  const d = (Date.now() - t) / 86400000;
+  if (d < 1) return 'วันนี้';
+  if (d < 7) return Math.floor(d) + ' วันที่แล้ว';
+  if (d < 30) return Math.floor(d / 7) + ' สัปดาห์ที่แล้ว';
+  if (d < 365) return Math.floor(d / 30) + ' เดือนที่แล้ว';
+  return Math.floor(d / 365) + ' ปีที่แล้ว';
+}
+export function fmtDur(sec) {
+  if (!sec) return '';
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0');
 }
 export const ytThumb = (v, size = 'mqdefault') => `https://i.ytimg.com/vi/${v}/${size}.jpg`;
 export const YT_ERRORS = { 2: 'ลิงก์คลิปไม่ถูกต้อง', 5: 'เครื่องนี้เล่นคลิปนี้ไม่ได้', 100: 'คลิปถูกลบหรือเป็นคลิปส่วนตัว', 101: 'เจ้าของคลิปไม่อนุญาตให้เล่นนอก YouTube', 150: 'เจ้าของคลิปไม่อนุญาตให้เล่นนอก YouTube', 153: 'เจ้าของคลิปไม่อนุญาตให้เล่นนอก YouTube' };

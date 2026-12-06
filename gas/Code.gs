@@ -8,7 +8,7 @@ const PIN = '1234';            // รหัสผ่านที่ต้อง�
 const MUSIC_FOLDER = 'Karaoke'; // ชื่อโฟลเดอร์เพลงใน My Drive หรือ ID ของโฟลเดอร์ · หลายโฟลเดอร์คั่นด้วยจุลภาค เช่น 'Karaoke, เพลงที่แชร์มา' (ใช้โฟลเดอร์ที่คนอื่นแชร์ให้ได้)
 
 /* ============================================================ */
-const VERSION = '1.8.1';
+const VERSION = '1.9';
 const SHEET_NAME = 'Songs';
 const HEAD = ['id', 'file', 'folder', 'ext', 'kind', 'size', 'modified', 'code', 'title', 'artist', 'key', 'lyrId', 'curId', 'lrcId', 'status', 'parentId'];
 const FOLDER_SHEET = '_Folders';
@@ -255,7 +255,9 @@ function ytSearch_(q) {
   const items = (res.items || []).filter((x) => x.id && x.id.videoId).map((x) => ({
     v: x.id.videoId, title: unesc_(x.snippet.title), channel: unesc_(x.snippet.channelTitle),
     thumb: (x.snippet.thumbnails && (x.snippet.thumbnails.medium || x.snippet.thumbnails.default) || {}).url || '',
+    published: x.snippet.publishedAt || '', desc: unesc_(x.snippet.description || '').slice(0, 300),
   }));
+  addVideoDetails_(items);
   return { items: items, left: Math.max(0, 95 - used - 1) };
 }
 /** กด Run ฟังก์ชันนี้ใน Apps Script 1 ครั้ง เพื่อให้สิทธิ์อ่าน YouTube และทดสอบการค้นหา */
@@ -265,12 +267,31 @@ function testYouTube() {
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert(msg); } catch (e) { }
 }
+/** length + views for up to 50 clips (1 quota unit, vs 100 for a search) */
+function addVideoDetails_(items) {
+  if (!items.length || typeof YouTube === 'undefined') return;
+  try {
+    const r = YouTube.Videos.list('contentDetails,statistics,snippet', { id: items.map((x) => x.v).join(','), maxResults: 50 });
+    const by = {}; (r.items || []).forEach((x) => (by[x.id] = x));
+    for (const it of items) {
+      const x = by[it.v]; if (!x) continue;
+      const m = String(x.contentDetails && x.contentDetails.duration || '').match(/P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+      if (m) it.dur = (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0);
+      it.views = Number(x.statistics && x.statistics.viewCount || 0);
+      if (!it.published && x.snippet) it.published = x.snippet.publishedAt || '';
+      if (!it.desc && x.snippet) it.desc = unesc_(x.snippet.description || '').slice(0, 300);
+      if (x.snippet && x.snippet.channelTitle && !it.channel) it.channel = x.snippet.channelTitle;
+    }
+  } catch (e) { /* details are optional */ }
+}
 function ytInfo_(v) {
   if (!/^[\w-]{11}$/.test(v)) throw new Error('ลิงก์ YouTube ไม่ถูกต้อง');
   const r = UrlFetchApp.fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + v), { muteHttpExceptions: true });
   if (r.getResponseCode() !== 200) throw new Error('เปิดคลิปนี้ไม่ได้ (คลิปส่วนตัว ถูกลบ หรือเจ้าของปิดการฝัง)');
   const j = JSON.parse(r.getContentText());
-  return { item: { v: v, title: String(j.title || v), channel: String(j.author_name || ''), thumb: String(j.thumbnail_url || '') } };
+  const item = { v: v, title: String(j.title || v), channel: String(j.author_name || ''), thumb: String(j.thumbnail_url || '') };
+  addVideoDetails_([item]);
+  return { item: item };
 }
 
 /* ---------------- guitar chords edited by users (sheet "Chords": one row per song) ---------------- */

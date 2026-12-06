@@ -1,5 +1,5 @@
 // App shell + soundfont cache. Songs are cached separately by the app (karaoke-songs-v1).
-const VER = 'karaoke-app-2.9.0';
+const VER = 'karaoke-app-2.9.1';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'stage.html', 'stage-win.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png',
   'vendor/spessasynth_processor.min.js', 'vendor/soundtouch-processor.js',
   'fonts/kanit-thai-500.woff2', 'fonts/kanit-thai-600.woff2', 'fonts/kanit-thai-700.woff2', 'fonts/kanit-latin-500.woff2', 'fonts/kanit-latin-600.woff2', 'fonts/kanit-latin-700.woff2',

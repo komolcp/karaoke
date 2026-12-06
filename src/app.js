@@ -1,6 +1,6 @@
 import { pickAndIndex, importFromPc } from './localimport.js';
 import { detectChords, chordName, namesFor, parseChord, chordsToText, chordsFromText, bestCapo, shown } from './chords.js';
-import { getPlayer, parseYouTube, isYouTubeLink, ytSong, ytThumb, YT_ERRORS } from './youtube.js';
+import { getPlayer, parseYouTube, isYouTubeLink, ytSong, ytThumb, fmtViews, fmtAgo, fmtDur, YT_ERRORS } from './youtube.js';
 import { TUNINGS, detectPitch, nearestString, noteName, midiToHz, hzToMidi } from './tuner.js';
 import { Engine, EQ_FREQS } from './engine.js';
 import { Stage, W, H } from './stage.js';
@@ -11,7 +11,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.9.0';
+const APP_VERSION = '2.9.1';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -559,7 +559,7 @@ function setSel(i, scroll = true) {
 /* favourites: shared by every device through the sheet (also kept here for offline use) */
 let favItems = new Map(LS.get('favItems', [])); // id -> {id,title,artist,kind,extra} (details of YouTube favourites)
 let favsLoadedAt = 0;
-function favPayload(s, on) { return { id: s.id, on, title: s.title || '', artist: s.artist || '', kind: s.kind || '', extra: s.kind === 'yt' ? JSON.stringify({ v: s.ytId, thumb: s.thumb || '' }) : '' }; }
+function favPayload(s, on) { return { id: s.id, on, title: s.title || '', artist: s.artist || '', kind: s.kind || '', extra: s.kind === 'yt' ? JSON.stringify({ v: s.ytId, thumb: s.thumb || '', dur: s.duration || 0, views: s.views || 0, published: s.published || '' }) : '' }; }
 function saveFavsLocal() { LS.set('favorites', [...favs]); LS.set('favItems', [...favItems]); }
 async function toggleFav(s) {
   const on = !favs.has(s.id);
@@ -589,7 +589,7 @@ async function loadFavs(force) {
   saveFavsLocal(); renderList();
   if (filter === 'fav' || filter === 'yt') applyFilter();
 }
-function favYtSongs() { return [...favItems.values()].filter((x) => favs.has(x.id)).map((x) => { let e = {}; try { e = JSON.parse(x.extra || '{}'); } catch { } return indexSong(ytSong({ v: e.v || x.id.slice(3), title: x.title, channel: x.artist, thumb: e.thumb })); }); }
+function favYtSongs() { return [...favItems.values()].filter((x) => favs.has(x.id)).map((x) => { let e = {}; try { e = JSON.parse(x.extra || '{}'); } catch { } return indexSong(ytSong({ v: e.v || x.id.slice(3), title: x.title, channel: x.artist, thumb: e.thumb, dur: e.dur, views: e.views, published: e.published })); }); }
 
 /* ---------------- YouTube tab ---------------- */
 let ytResults = [], ytMode = 'fav';
@@ -617,18 +617,34 @@ async function ytGo() {
   } finally { btn.disabled = false; }
 }
 
+const AVATAR_COLORS = ['#e53935', '#8e24aa', '#3949ab', '#039be5', '#00897b', '#7cb342', '#fb8c00', '#6d4c41'];
 function renderYtGrid() {
   const g = $('ytGrid'); g.innerHTML = '';
   if (!view.length) { g.innerHTML = `<div class="ytempty">${ytMode === 'search' ? 'ไม่พบคลิป' : 'พิมพ์ชื่อเพลงแล้วกด ค้นหา หรือวางลิงก์คลิป YouTube<br>คลิปที่กดดาวไว้จะแสดงที่นี่'}</div>`; return; }
   for (const s of view) {
-    const c = document.createElement('div'); c.className = 'ytcard';
-    c.innerHTML = `<div class="th" title="เล่นเลย"><img loading="lazy" alt=""><span class="play">▶</span></div><div class="tx"><b></b><small></small></div><div class="bt"><button class="q">＋ คิว</button><button class="n">▶ เล่นเลย</button><button class="fav" title="คลิปโปรด">★</button></div>`;
+    const c = document.createElement('div'); c.className = 'ytitem';
+    const ch = s.artist || 'YouTube';
+    const col = AVATAR_COLORS[[...ch].reduce((a, x) => a + x.charCodeAt(0), 0) % AVATAR_COLORS.length];
+    const meta = [fmtViews(s.views), fmtAgo(s.published)].filter(Boolean).join(' • ');
+    const inQ = queue.some((x) => x.id === s.id);
+    c.innerHTML = `<div class="th" title="ต่อคิว"><img loading="lazy" alt="">${s.duration ? `<span class="dur">${fmtDur(s.duration)}</span>` : ''}<span class="addq">＋ ต่อคิว</span></div>
+      <div class="info">
+        <div class="ti" title="ต่อคิว"></div>
+        <div class="meta"></div>
+        <div class="chan"><span class="av" style="background:${col}"></span><span class="cn"></span></div>
+        <div class="desc"></div>
+        <div class="bt"><button class="q primary">＋ ต่อคิว</button><button class="n" title="ให้เป็นเพลงถัดไป">⤴ แทรกคิว</button><button class="fav" title="คลิปโปรด">★</button>${inQ ? '<span class="inq">✓ อยู่ในคิวแล้ว</span>' : ''}</div>
+      </div>`;
     c.querySelector('img').src = s.thumb || ytThumb(s.ytId);
-    c.querySelector('b').textContent = s.title; c.querySelector('small').textContent = s.artist || '';
+    c.querySelector('.ti').textContent = s.title;
+    c.querySelector('.meta').textContent = meta;
+    c.querySelector('.av').textContent = [...ch][0] || '▶';
+    c.querySelector('.cn').textContent = ch;
+    c.querySelector('.desc').textContent = s.desc || '';
     const fav = c.querySelector('.fav'); fav.classList.toggle('on', favs.has(s.id));
-    c.querySelector('.q').onclick = () => { act('add', { song: slim(s) }); toast('ใส่คิวแล้ว: ' + s.title, { ms: 1800 }); };
-    const now = () => act('add', { song: slim(s), now: true });
-    c.querySelector('.n').onclick = now; c.querySelector('.th').onclick = now;
+    const addEnd = () => { act('add', { song: slim(s) }); toast('ต่อคิวแล้ว: ' + s.title, { ms: 1800 }); setTimeout(renderYtGrid, 400); };
+    c.querySelector('.q').onclick = addEnd; c.querySelector('.th').onclick = addEnd; c.querySelector('.ti').onclick = addEnd;
+    c.querySelector('.n').onclick = () => { act('add', { song: slim(s), next: true }); toast('แทรกเป็นเพลงถัดไป: ' + s.title, { ms: 1800 }); setTimeout(renderYtGrid, 400); };
     fav.onclick = () => toggleFav(s);
     g.append(c);
   }
@@ -714,7 +730,7 @@ function exec(a, args = {}, from = null) {
 
 /* ---------------- queue ---------------- */
 const uid = () => Math.random().toString(36).slice(2, 10);
-const slim = (s) => ({ uid: s.uid || uid(), src: s.src || '', srcName: s.srcName || '', id: s.id, ext: s.ext, kind: s.kind, code: s.code, title: s.title, artist: s.artist, key: s.key, modified: s.modified, lyrId: s.lyrId, curId: s.curId, lrcId: s.lrcId, size: s.size, ytId: s.ytId, thumb: s.thumb });
+const slim = (s) => ({ uid: s.uid || uid(), src: s.src || '', srcName: s.srcName || '', id: s.id, ext: s.ext, kind: s.kind, code: s.code, title: s.title, artist: s.artist, key: s.key, modified: s.modified, lyrId: s.lyrId, curId: s.curId, lrcId: s.lrcId, size: s.size, ytId: s.ytId, thumb: s.thumb, duration: s.kind === 'yt' ? s.duration : s.duration, views: s.views, published: s.published });
 function saveQueue() { if (!isCopy()) LS.set('queue', queue.map(slim)); }
 function addToQueue(s, playNow = false, from = null, next = false) {
   if (isCopy()) { act('add', { song: slim(s), now: !!playNow, next: !!next }); return; } // a Copy never keeps its own queue: send to the Master

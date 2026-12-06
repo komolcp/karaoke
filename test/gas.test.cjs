@@ -169,6 +169,7 @@ const TMP = path.join(SRC_ROOT, '..', 'drive-inc');
   fv = JSON.parse(gas.doGet({ pin: '1234', a: 'favs' })).items; assert.deepStrictEqual(fv.map((x) => x.id), ['yt:aaaaaaaaaa1']);
   const ys = JSON.parse(gas.doGet({ pin: '1234', a: 'ytSearch', q: 'ลำเพลิน' }));
   assert.strictEqual(ys.items.length, 3); assert.ok(ys.items[0].title.includes('& 1'), 'html entities decoded');
+  assert.strictEqual(ys.items[0].dur, 250); assert.strictEqual(ys.items[1].views, 246912); assert.ok(ys.items[0].published && ys.items[0].desc);
   assert.strictEqual(JSON.parse(gas.doGet({ pin: '1234', a: 'ytInfo', v: 'dQw4w9WgXcQ' })).item.title, 'คลิปลิงก์ dQw4w9WgXcQ');
   assert.match(gas.doGet({ pin: '1234', a: 'ytInfo', v: 'BADBADBADBA' }), /เปิดคลิปนี้ไม่ได้/);
   console.log('favourites + youtube OK');

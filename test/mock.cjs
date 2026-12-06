@@ -110,7 +110,7 @@ function makeGas(codePath, driveIn, statePath) {
       stats.listCalls++;
       return JSON.parse(r.body.toString());
     } } },
-    YouTube: { Search: { list: (part, o) => { stats.ytSearch = (stats.ytSearch || 0) + 1; return { items: ['aaaaaaaaaa1', 'bbbbbbbbbb2', 'cccccccccc3'].map((v, i) => ({ id: { videoId: v }, snippet: { title: `${o.q} คาราโอเกะ &amp; ${i + 1}`, channelTitle: 'ช่อง' + (i + 1), thumbnails: { medium: { url: '' } } } })) }; } } },
+    YouTube: { Videos: { list: (part, o) => ({ items: o.id.split(',').map((v, i) => ({ id: v, contentDetails: { duration: 'PT4M' + (10 + i) + 'S' }, statistics: { viewCount: String(123456 * (i + 1)) }, snippet: { publishedAt: '2024-03-01T00:00:00Z', description: 'คำอธิบายคลิป ' + v, channelTitle: 'ช่อง' } })) }) }, Search: { list: (part, o) => { stats.ytSearch = (stats.ytSearch || 0) + 1; return { items: ['aaaaaaaaaa1', 'bbbbbbbbbb2', 'cccccccccc3'].map((v, i) => ({ id: { videoId: v }, snippet: { title: `${o.q} คาราโอเกะ &amp; ${i + 1}`, channelTitle: 'ช่อง' + (i + 1), publishedAt: '2023-0' + (i + 1) + '-15T00:00:00Z', description: 'คำอธิบาย ' + (i + 1), thumbnails: { medium: { url: '' } } } })) }; } } },
     ScriptApp: { getOAuthToken: () => 'tok-123', newTrigger: () => chain, getProjectTriggers: () => [], deleteTrigger() { } },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => state.props[k] ?? null, setProperty: (k, v) => { state.props[k] = String(v); } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() { } }) },
