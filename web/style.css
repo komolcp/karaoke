@@ -599,3 +599,8 @@ body.bigstage .ytitem .desc { display: none; }
 .yt-add { grid-template-columns: 1fr auto auto; }
 #smYt { color: #ff6b6b; }
 .ytsrc { font-size: 11px; color: #8a92c4; border: 1px solid #2c3360; border-radius: 10px; padding: 1px 7px; margin-left: 6px; }
+
+/* YouTube clips in the main list (v2.10.1) */
+.vrow .rth { width: 56px; height: 32px; object-fit: cover; border-radius: 4px; display: block; background: #000; }
+.vrow.ytrow .c-title::after { content: ''; }
+.c-type .t-yt { background: #c4302b; color: #fff; }

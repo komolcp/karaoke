@@ -11,7 +11,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.10.0';
+const APP_VERSION = '2.10.1';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -25,7 +25,7 @@ const settings = {
   musicVol: LS.get('musicVol', 0.85), micVol: LS.get('micVol', 0.8), echo: LS.get('echo', 0.3), monitorMic: LS.get('monitorMic', false),
   micDevice: LS.get('micDevice', ''),
   guitarOn: LS.get('guitarOn', false), guitarCapo: LS.get('guitarCapo', 'auto'), guitarSimple: LS.get('guitarSimple', false), guitarDiagram: LS.get('guitarDiagram', true),
-  tuning: LS.get('tuning', 'std'), a4: LS.get('a4', 440),
+  tuning: LS.get('tuning', 'std'), a4: LS.get('a4', 440), ytInAll: LS.get('ytInAll', true),
 };
 const save = (k, v) => { settings[k] = v; LS.set(k, v); };
 
@@ -534,6 +534,11 @@ function applyFilter() {
   else if (filter !== 'all') src = library.filter((s) => s.kind === filter);
   if (extraBe.length && libFilter !== 'all') src = src.filter((s) => (s.src || '') === libFilter);
   view = toks.length ? src.filter((s) => toks.every((t) => s._q.includes(t))) : src;
+  // searching in "all": clips from the YouTube index that are not already a song in the library, after the songs
+  if (filter === 'all' && toks.length && settings.ytInAll && ytIdx.length) {
+    const yt = ytIdx.filter((s) => !s.songId && toks.every((t) => s._q.includes(t))).sort((a, b) => (b.views || 0) - (a.views || 0)).slice(0, 300);
+    if (yt.length) view = view.concat(yt);
+  }
   $('plBar').hidden = filter !== 'pl';
   $('ytBar').hidden = filter !== 'yt';
   $('ytGrid').hidden = filter !== 'yt'; $('vlist').hidden = filter === 'yt'; document.querySelector('.thead').hidden = filter === 'yt';
@@ -544,7 +549,8 @@ function applyFilter() {
   sel = 0;
   $('vspacer').style.height = view.length * ROW + 'px';
   $('vlist').scrollTop = 0;
-  $('libCount').textContent = `${view.length.toLocaleString()} เพลง` + (view.length !== library.length ? ` จาก ${library.length.toLocaleString()}` : '');
+  { const ny = filter === 'all' ? view.filter((x) => x.kind === 'yt').length : 0, ns = view.length - ny;
+    $('libCount').textContent = `${ns.toLocaleString()} เพลง` + (ns !== library.length ? ` จาก ${library.length.toLocaleString()}` : '') + (ny ? ` + คลิป YouTube ${ny.toLocaleString()} คลิป` : ''); }
   $('emptyLib').hidden = library.length > 0;
   if (filter === 'yt') renderYtGrid();
   if (filter === 'yt') $('libCount').textContent = ytMode === 'search' ? (ytSource === 'index' ? `พบในสารบัญ ${view.length} คลิป (ไม่ใช้โควตา) – ไม่ใช่ที่ต้องการ กด 🔎 ค้นบน YouTube` : `ผลค้นหา YouTube ${view.length} คลิป`) : (view.length ? `คลิปโปรด ${view.length} คลิป` : 'ค้นหาชื่อเพลง หรือวางลิงก์ YouTube แล้วกด ค้นหา');
@@ -569,7 +575,14 @@ function renderList() {
     const s = view[idx];
     r.style.display = ''; r.style.top = idx * ROW + 'px'; r.style.height = ROW + 'px'; r.dataset.i = idx;
     const c = r.children;
-    c[0].textContent = s.code || ''; c[1].textContent = s.title || ''; c[2].textContent = s.artist || ''; c[3].textContent = s.key || '';
+    if (s.kind === 'yt') { // a YouTube clip: small cover instead of a code, length instead of a key
+      const src0 = s.thumb || ytThumb(s.ytId);
+      if (!c[0].firstChild || c[0].firstChild.tagName !== 'IMG') c[0].innerHTML = '<img class="rth" alt="" loading="lazy">';
+      if (c[0].firstChild.getAttribute('src') !== src0) c[0].firstChild.setAttribute('src', src0);
+      c[3].textContent = fmtDur(s.duration);
+    } else { c[0].textContent = s.code || ''; c[3].textContent = s.key || ''; }
+    c[1].textContent = s.title || ''; c[2].textContent = s.artist || '';
+    r.classList.toggle('ytrow', s.kind === 'yt');
     c[4].firstChild.textContent = (s.ext || '').toUpperCase(); c[4].firstChild.className = 't-' + s.kind;
     const hasYt = s.kind === 'midi' && ytBySong.has(s.id);
     if (hasYt !== !!c[4].children[1]) { if (hasYt) { const y = document.createElement('span'); y.className = 'ytb'; y.textContent = '▶'; y.title = 'มีคลิปคาราโอเกะบน YouTube'; c[4].append(y); } else c[4].children[1].remove(); }
@@ -632,7 +645,7 @@ async function loadYtIndex(force) {
   let j; try { j = await be.ytIndex(); } catch { return; } // older Apps Script: no index
   ytIdx = j.rows.map((r) => indexSong(ytSong({ v: r[0], title: r[1], channel: r[2], dur: r[3], views: r[4], published: r[5] })));
   ytBySong = new Map();
-  j.rows.forEach((r, i) => { if (r[6]) { const a = ytBySong.get(r[6]) || []; a.push(ytIdx[i]); ytBySong.set(r[6], a); } });
+  j.rows.forEach((r, i) => { ytIdx[i].songId = r[6] || ''; if (r[6]) { const a = ytBySong.get(r[6]) || []; a.push(ytIdx[i]); ytBySong.set(r[6], a); } });
   for (const a of ytBySong.values()) a.sort((x, y) => (y.views || 0) - (x.views || 0));
   renderList();
 }
@@ -1404,7 +1417,7 @@ function onKey(e) {
 /* ---------------- settings ---------------- */
 function closeModals() { for (const id of ['settings', 'songMenu', 'roomModal', 'qMenu', 'plPick', 'eqModal', 'mixerModal', 'medleyModal']) $(id).hidden = true; if (!$('askModal').hidden) $('askCancel').click(); if (be) $('connect').hidden = true; }
 async function openSettings() {
-  $('selTheme').value = settings.theme; $('chkAutoNext').checked = settings.autoNext; $('chkMonitor').checked = settings.monitorMic;
+  $('selTheme').value = settings.theme; $('chkAutoNext').checked = settings.autoNext; $('chkYtInAll').checked = settings.ytInAll; $('chkMonitor').checked = settings.monitorMic;
   renderSfSelect();
   $('appVer').textContent = APP_VERSION;
   renderLibs(); renderYtChannels();
@@ -2161,6 +2174,7 @@ function wire() {
   $('selTheme').onchange = (e) => { save('theme', e.target.value); stage.setTheme(settings.theme); };
   $('selMic').onchange = async (e) => { save('micDevice', e.target.value); if (micOn) toggleMic(true); };
   $('chkAutoNext').onchange = (e) => save('autoNext', e.target.checked);
+  $('chkYtInAll').onchange = (e) => { save('ytInAll', e.target.checked); applyFilter(); };
   $('chkMonitor').onchange = (e) => { save('monitorMic', e.target.checked); engine.setMonitor(settings.monitorMic); };
   document.addEventListener('pointerdown', unlockMedia, { capture: true });
   document.addEventListener('keydown', unlockMedia, { capture: true, once: true });

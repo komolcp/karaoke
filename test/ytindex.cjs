@@ -47,5 +47,18 @@ const FAKE_YT = `window.YT = { Player: class {
   await p.click('#ytWeb'); await p.waitForFunction(() => /ผลค้นหา YouTube 3/.test(document.getElementById('libCount').textContent), null, { timeout: 10000 });
   console.log('web search:', await p.textContent('#libCount'));
   await p.screenshot({ path: OUT + '/ytidx-tab.png' });
+  // clips in the main list when searching in "all"
+  await p.click('[data-f="all"]'); await p.fill('#q', 'ศิลปิน 11'); await p.waitForTimeout(500);
+  const rows = await p.$$eval('.vrow', (r) => r.filter((x) => x.style.display !== 'none').map((x) => [x.querySelector('.c-type').innerText.trim(), x.querySelector('.c-title').textContent, !!x.querySelector('.rth'), x.querySelector('.c-key').textContent]));
+  console.log('all + clips:', await p.textContent('#libCount'), JSON.stringify(rows.slice(0, 3)));
+  assert.ok(rows.length && rows.every((r) => r[0] === 'YT' && r[2] && /\d:\d\d/.test(r[3])), 'clip rows with cover + length');
+  await p.fill('#q', 'ใจสั่ง'); await p.waitForTimeout(500);
+  const r2 = await p.$$eval('.vrow', (r) => r.filter((x) => x.style.display !== 'none').map((x) => x.querySelector('.c-type').innerText.replace(/\s+/g, '')));
+  console.log('matched song not duplicated:', JSON.stringify(r2)); assert.ok(!r2.includes('YT'), 'clips that match a MIDI song are not repeated');
+  await p.fill('#q', 'ศิลปิน 11'); await p.waitForTimeout(400); await p.dblclick('.vrow[data-i="0"]'); await p.waitForTimeout(800);
+  console.log('double-click clip -> queue:', JSON.stringify(await p.evaluate(() => window.__karaoke.queue.map((x) => x.kind + ':' + x.title))));
+  await p.evaluate(() => { document.getElementById('chkYtInAll').checked = false; document.getElementById('chkYtInAll').dispatchEvent(new Event('change')); }); await p.waitForTimeout(300);
+  console.log('switched off:', await p.textContent('#libCount'));
+  await p.screenshot({ path: OUT + '/ytidx-all.png' });
   assert.deepStrictEqual(errs, []); console.log('YT INDEX TEST PASSED'); await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });
