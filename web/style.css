@@ -556,3 +556,12 @@ body.bigstage #btnBig { background: #1f8bff; color: #fff; }
 #queue li.qyt { grid-template-columns: 28px 64px 1fr auto; }
 #queue li .qth { width: 64px; height: 36px; object-fit: cover; border-radius: 4px; display: block; }
 .vlist[hidden], .thead[hidden], .ytgrid[hidden] { display: none !important; }
+
+/* sync light (v2.9) */
+.roomchip .sync { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-left: 6px; background: #666; }
+.roomchip .sync.ok { background: #3be27a; box-shadow: 0 0 6px #3be27a; }
+.roomchip .sync.warn { background: #ffd24a; box-shadow: 0 0 6px #ffd24a; }
+.roomchip .sync.bad { background: #ff4d57; box-shadow: 0 0 6px #ff4d57; animation: blink 1s infinite; }
+@keyframes blink { 50% { opacity: .3; } }
+.syncinfo { font-size: 13px; color: #c9d2ff; line-height: 1.6; }
+.sync-ok { color: #3be27a; } .sync-warn { color: #ffd24a; } .sync-bad { color: #ff4d57; }

@@ -11,7 +11,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.8.3';
+const APP_VERSION = '2.9.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -922,6 +922,13 @@ function snapshot() {
 
 /* ---------------- Copy side: follow the Master ---------------- */
 let follow = { uid: null, song: null, base: { pos: 0, at: 0, playing: false, rate: 1 }, duration: 0, token: 0 };
+/** when the Master sampled a position, in this device's performance.now() (clock difference and network delay removed) */
+function masterAt(at) {
+  const t = room && room.localPerf ? room.localPerf(at) : null;
+  const now = performance.now();
+  if (t == null || t > now + 50 || now - t > 5000) return now - (room && room.bestRtt ? room.bestRtt / 2 : 0); // not measured yet: assume half a round trip
+  return t;
+}
 function followTime() {
   const b = follow.base;
   return b.playing ? b.pos + ((performance.now() - b.at) / 1000) * b.rate : b.pos;
@@ -977,7 +984,8 @@ function syncFollowYt() {
     if (!p.isMuted()) p.mute();
     if (follow.base.playing && (st === 2 || st === 5 || st === -1)) p.playVideo();
     if (!follow.base.playing && st === 1) p.pauseVideo();
-    if (st === 1 && Math.abs(p.getCurrentTime() - t) > 1.0) p.seekTo(t, true); // ad, slow network or a seek on the Master
+    follow.drift = st === 1 ? p.getCurrentTime() - t : 0;
+    if (st === 1 && Math.abs(follow.drift) > 1.0) p.seekTo(t, true); // ad, slow network or a seek on the Master (YouTube cannot nudge its speed finely)
     const r = follow.base.rate || 1; if (Math.abs((p.getPlaybackRate ? p.getPlaybackRate() : 1) - r) > 0.01) p.setPlaybackRate(r);
   } catch { }
 }
@@ -989,10 +997,13 @@ function syncFollowMedia() {
   const t = followTime();
   if (follow.base.playing && m.paused) m.play().catch(() => { });
   if (!follow.base.playing && !m.paused) m.pause();
-  if (Math.abs(m.playbackRate - follow.base.rate) > 0.01) m.playbackRate = follow.base.rate;
-  if (Math.abs(m.currentTime - t) > 0.35) m.currentTime = t;
+  const drift = m.currentTime - t; // + = video ahead of the Master
+  follow.drift = drift;
+  if (Math.abs(drift) > 1.5 || m.paused) { if (Math.abs(drift) > 0.35) m.currentTime = t; m.playbackRate = follow.base.rate; }
+  else if (Math.abs(drift) > 0.06) m.playbackRate = follow.base.rate * (1 - Math.max(-0.06, Math.min(0.06, drift * 0.25))); // catch up gently, no jump
+  else if (Math.abs(m.playbackRate - follow.base.rate) > 0.001) m.playbackRate = follow.base.rate;
 }
-function applySnapshot(snap, { becomeMaster, fresh } = {}) {
+function applySnapshot(snap, { becomeMaster, fresh, at } = {}) {
   if (becomeMaster) {
     // this device now plays the audio
     stopFollow();
@@ -1014,7 +1025,7 @@ function applySnapshot(snap, { becomeMaster, fresh } = {}) {
   if (engine.kind) engine.cancel();
   engine.setMusicVol(0);
   queue = snap.queue || []; renderQueue();
-  follow.base = { pos: snap.pos || 0, at: performance.now(), playing: !!snap.playing, rate: snap.rate || 1 };
+  follow.base = { pos: snap.pos || 0, at: masterAt(at), playing: !!snap.playing, rate: snap.rate || 1 };
   follow.duration = snap.duration || 0;
   updateKeyRate(snap.key || 0, snap.rate || 1);
   if (snap.melodyOn !== undefined) $('btnMelody').classList.toggle('on', snap.melodyOn);
@@ -1032,7 +1043,7 @@ function applySnapshot(snap, { becomeMaster, fresh } = {}) {
 function onTick(d) {
   if (!follow.uid || d.uid !== follow.uid) return;
   const prevKey = shownKey;
-  follow.base = { pos: d.pos, at: performance.now(), playing: !!d.playing, rate: d.rate || 1 };
+  follow.base = { pos: d.pos, at: masterAt(d.at), playing: !!d.playing, rate: d.rate || 1 };
   if (d.key !== prevKey || d.rate !== shownRate) updateKeyRate(d.key || 0, d.rate || 1);
 }
 function demote() {
@@ -1042,6 +1053,22 @@ function demote() {
   engine.cancel(); current = null; loadingMsg = null; stage.setSong(null);
   follow.uid = null;
 }
+
+/* sync light on a Copy: green = in step, yellow = catching up / just re-synced, red = nothing from the Master for 3 s */
+function syncState() {
+  if (!room || !room.isCopy) return null;
+  const i = room.syncInfo(), drift = follow.drift || 0;
+  let lvl = 'ok', txt = 'ตรงกับ Master';
+  if (i.tickAge == null || i.tickAge > 3000) { lvl = 'bad'; txt = 'ไม่ได้รับข้อมูลจาก Master ' + (i.tickAge == null ? '' : Math.round(i.tickAge / 1000) + ' วินาที'); }
+  else if (Date.now() - i.lastResync < 4000 || Math.abs(drift) > 0.15) { lvl = 'warn'; txt = Date.now() - i.lastResync < 4000 ? 'คิวไม่ตรง – กำลังขอข้อมูลใหม่' : 'กำลังตามให้ทัน'; }
+  return { lvl, txt, drift, ...i };
+}
+setInterval(() => {
+  const st = syncState(), dot = document.getElementById('syncDot');
+  if (st && dot) { dot.className = 'sync ' + st.lvl; dot.title = st.txt; }
+  const el = document.getElementById('syncInfo');
+  if (st && el) el.innerHTML = `<b class="sync-${st.lvl}">● ${esc(st.txt)}</b><br>ภาพ/เนื้อร้องคลาด ${Math.round(st.drift * 1000)} ms · เน็ตไป-กลับ ${st.rtt != null ? Math.round(st.rtt) + ' ms' : 'กำลังวัด…'} · นาฬิกาต่างจาก Master ${st.offset != null ? Math.round(st.offset) + ' ms' : 'กำลังวัด…'} · ขอข้อมูลใหม่แล้ว ${st.resyncs} ครั้ง`;
+}, 1000);
 
 /* ---------------- audio permission gate (Master started remotely before anyone tapped) ---------------- */
 function showAudioGate() { $('audioGate').textContent = '🔊 แตะเพื่อเปิดเสียง'; $('audioGate').hidden = false; }
@@ -1083,7 +1110,7 @@ function renderRoom() {
   const off = !room.online;
   chip.className = 'roomchip' + (room.isCopy ? ' copy' : '') + (off ? ' off' : '');
   chip.innerHTML = room.isCopy
-    ? `<span class="ico">📱</span><span class="rc-t">Copy</span><b>${room.roomCode}</b>${n > 1 ? `<span class="cnt">${n}</span>` : ''}`
+    ? `<span class="ico">📱</span><span class="rc-t">Copy</span><b>${room.roomCode}</b>${n > 1 ? `<span class="cnt">${n}</span>` : ''}<i class="sync" id="syncDot"></i>`
     : `<span class="ico">👑</span><span class="rc-t">Master</span><b>${room.roomCode}</b>${n > 1 ? `<span class="cnt">${n}</span>` : ''}`;
   chip.title = off ? 'ยังไม่ได้เชื่อมต่อระบบห้อง' : room.isCopy ? 'เครื่องนี้เป็น Copy ของห้อง ' + room.roomCode : 'รหัสเครื่องนี้ ' + room.roomCode;
   document.body.classList.toggle('is-copy', room.isCopy);
@@ -1110,6 +1137,7 @@ function renderRoomModal() {
     b.innerHTML = `
       <p class="hint">เครื่องนี้เป็น <b>Copy</b> ของห้อง <b>${room.roomCode}</b> แสดงเนื้อร้องตามเครื่อง Master (ไม่มีเสียง) และกดสั่งงานได้ทุกปุ่ม</p>
       <div class="bigcode small">${room.roomCode}</div>
+      <h3>การซิงค์กับ Master</h3><p class="syncinfo" id="syncInfo">กำลังวัด…</p>
       <h3>เครื่องในห้อง (${mem.length})</h3><ul class="members">${list}</ul>
       <div class="row"><button id="btnReqMaster" class="primary"${room.pendingReq ? ' disabled' : ''}>${room.pendingReq ? 'รอ Master ตอบรับ…' : '👑 ขอเป็น Master'}</button><button id="btnLeave">ออกจากห้อง</button></div>
       <h3>ชื่อเครื่องนี้</h3>
@@ -1149,7 +1177,7 @@ async function startRoom() {
     onOther: (e) => { if (e === 'pl') loadPlaylists(true); if (e === 'fav') loadFavs(true); },
     onCmdFailed: () => toast('ส่งคำสั่งถึงเครื่อง Master ไม่สำเร็จ กำลังเชื่อมต่อใหม่… ลองกดอีกครั้ง', { err: true, ms: 5000 }),
   });
-  window.__karaoke = { engine, stage, get library() { return library; }, get medley() { return medley; }, room, act, snapshot, get queue() { return queue; }, get follow() { return follow; }, get current() { return current; }, log: [] };
+  window.__karaoke = { engine, stage, followTime, get library() { return library; }, get medley() { return medley; }, room, act, snapshot, get queue() { return queue; }, get follow() { return follow; }, get current() { return current; }, log: [] };
   renderRoom();
   try { await room.start(); }
   catch (e) { toast('ระบบห้องใช้ไม่ได้ตอนนี้ – ใช้งานเครื่องเดียวได้ตามปกติ (' + e.message + ')', { err: true, ms: 7000 }); }

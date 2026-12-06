@@ -114,6 +114,15 @@ function guessName() {
  *  demote()                              master lost its role -> stop audio
  *  tick(t)                               follower: playback position update
  */
+const epochNow = () => performance.timeOrigin + performance.now();
+/** fingerprint of what a Copy must show: current song + every queued song, in order */
+export function queueHash(snap) {
+  let h = 5381;
+  const str = (snap.current ? snap.current.uid : '-') + '|' + (snap.queue || []).map((x) => x.uid).join(',');
+  for (let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
+  return h.toString(36) + ':' + (snap.queue || []).length;
+}
+
 export class Room {
   constructor(app) {
     this.app = app;
@@ -140,7 +149,7 @@ export class Room {
     const now = Date.now();
     if (this.status === 'SUBSCRIBED') this.lastOk = now;
     // copies ping the master so both sides can tell the link is alive
-    if (this.isCopy) this.send('ping', {});
+    if (this.isCopy) { this.send('ping', {}); if (Date.now() - (this.lastClock || 0) > 5000) this.clockPing(); }
     const others = this.members.filter((m) => m.id !== this.id).length;
     let why = null;
     if (this.status !== 'SUBSCRIBED' && now - this.lastOk > 10000) why = 'status ' + this.status;
@@ -180,6 +189,7 @@ export class Room {
 
   async enter(code, role) {
     await this.close();
+    this.clockSamples = []; this.offset = null; this.ver = undefined; this.qh = undefined; // a new room / Master: measure again
     const same = this.since && role === this.role && code === this.roomCode;
     this.roomCode = code; this.role = role; this.since = same ? this.since : Date.now(); this.members = [];
     this.lastIn = Date.now();
@@ -253,18 +263,51 @@ export class Room {
     if (r && r.then) r.then((x) => { if (x && x !== 'ok') { try { const L = window.__karaoke.log; L.push([Date.now() % 100000, 'sendResult', e, String(x)]); if (L.length > 200) L.shift(); } catch { } } });
   }
 
+  /* ---- clock: how far this device's clock is from the Master's (NTP-style ping / pong) ---- */
+  clockPing() { this.lastClock = Date.now(); this.send('tping', { t0: epochNow() }); }
+  clockSample(d) {
+    const t1 = epochNow(), rtt = t1 - d.t0;
+    if (rtt < 0 || rtt > 10000) return;
+    (this.clockSamples = this.clockSamples || []).push({ rtt, off: d.tm - (d.t0 + rtt / 2), at: Date.now() });
+    if (this.clockSamples.length > 10) this.clockSamples.shift();
+    const best = this.clockSamples.reduce((a, b) => (b.rtt < a.rtt ? b : a)); // the fastest round trip is the most exact
+    this.offset = best.off; this.rtt = rtt; this.bestRtt = best.rtt;
+    if (this.clockSamples.length < 4) setTimeout(() => this.isCopy && this.clockPing(), 400); // a few quick samples at the start
+  }
+  /** a Master time (ms since 1970 on the Master) as performance.now() on this device; null if not known yet */
+  localPerf(atMaster) {
+    if (atMaster == null || this.offset == null) return null;
+    return atMaster - this.offset - performance.timeOrigin;
+  }
+  resync(why) {
+    if (Date.now() - (this.lastResync || 0) < 1500) return;
+    this.lastResync = Date.now(); this.resyncs = (this.resyncs || 0) + 1; this.lastResyncWhy = why;
+    const L = window.__karaoke && window.__karaoke.log; if (L) { L.push([Date.now() % 100000, 'resync', why]); if (L.length > 200) L.shift(); }
+    this.send('hello', {});
+  }
+  syncInfo() {
+    return { offset: this.offset, rtt: this.bestRtt, tickAge: this.lastTickAt ? Date.now() - this.lastTickAt : null, resyncs: this.resyncs || 0, lastResync: this.lastResync || 0, why: this.lastResyncWhy || '' };
+  }
+
   /* ---- master side ---- */
+  /** every change of state gets a new version number; ticks repeat the number + a fingerprint of the queue,
+   *  so a Copy that missed a 'state' message notices and asks again */
   stateChanged() {
     if (this.isCopy || !this.conn) return;
     clearTimeout(this.stateTimer);
-    this.stateTimer = setTimeout(() => this.send('state', { snap: this.app.snapshot(), term: this.term }), 80);
+    this.stateTimer = setTimeout(() => {
+      this.ver = (this.ver || 0) + 1;
+      const snap = this.app.snapshot();
+      this.lastQh = queueHash(snap);
+      this.send('state', { snap, term: this.term, v: this.ver, qh: this.lastQh, at: epochNow() });
+    }, 80);
   }
   startTicks() {
     clearInterval(this.tickTimer);
     this.tickTimer = setInterval(() => {
       if (this.isCopy || !this.conn || (this.members.length < 2 && Date.now() - this.lastIn > 10000)) return;
       const s = this.app.snapshot();
-      this.send('tick', { uid: s.current && s.current.uid, pos: s.pos, playing: s.playing, rate: s.rate, key: s.key, term: this.term });
+      this.send('tick', { uid: s.current && s.current.uid, pos: s.pos, playing: s.playing, rate: s.rate, key: s.key, term: this.term, v: this.ver || 0, qh: queueHash(s), at: epochNow() });
     }, 500);
   }
   respond(toId, accept) {
@@ -321,15 +364,19 @@ export class Room {
     if (e === 'ack') { if (d.to === this.id) { const p = this.pending.get(d.cid); if (p) { clearTimeout(p.timer); this.pending.delete(d.cid); } } return; }
     try { const L = window.__karaoke && window.__karaoke.log; if (L && e !== 'tick') { L.push([Date.now() % 100000, 'in', e, d.fromName || '']); if (L.length > 200) L.shift(); } } catch { }
     if (e === 'hello' && !this.isCopy) { this.stateChanged(); return; }
+    if (e === 'tping' && !this.isCopy) { this.send('tpong', { to: d.from, t0: d.t0, tm: epochNow() }); return; }
+    if (e === 'tpong') { if (d.to === this.id) this.clockSample(d); return; }
     if (e === 'state' && this.isCopy) {
       if ((d.term || 0) < this.knownTerm) return;
       this.knownTerm = d.term || 0;
-      this.lastSnap = d.snap;
-      this.app.applySnapshot(d.snap, { becomeMaster: false });
+      this.lastSnap = d.snap; this.ver = d.v; this.qh = d.qh; this.lastTickAt = Date.now();
+      this.app.applySnapshot(d.snap, { becomeMaster: false, at: d.at });
       return;
     }
     if (e === 'tick' && this.isCopy) {
       if ((d.term || 0) < this.knownTerm) return;
+      this.lastTickAt = Date.now();
+      if (d.v !== undefined && (d.v !== this.ver || d.qh !== this.qh)) this.resync(d.v !== this.ver ? 'version' : 'queue');
       if (this.lastSnap) Object.assign(this.lastSnap, { pos: d.pos, playing: d.playing, rate: d.rate, key: d.key });
       this.app.tick(d);
       return;
@@ -346,11 +393,12 @@ export class Room {
     if (e === 'req' && !this.isCopy) { this.app.onRequest(d.from, d.fromName); return; }
     if (e === 'deny' && d.to === this.id) { this.pendingReq = false; this.app.onDenied(); this.app.onChange(); return; }
     if (e === 'grant') {
+      if (d.to !== this.id) { this.clockSamples = []; this.offset = null; } // another device became Master
       this.knownTerm = Math.max(this.knownTerm, d.term);
       if (d.to === this.id) this.becomeMaster(d.term, d.snap);
       return;
     }
-    if (!['hello', 'state', 'tick', 'cmd', 'req', 'deny', 'grant', 'claim', 'ping', 'ack'].includes(e)) { this.app.onOther && this.app.onOther(e, d); return; }
+    if (!['hello', 'state', 'tick', 'cmd', 'req', 'deny', 'grant', 'claim', 'ping', 'ack', 'tping', 'tpong'].includes(e)) { this.app.onOther && this.app.onOther(e, d); return; }
     if (e === 'claim') {
       if (d.term > this.knownTerm || (d.term === this.knownTerm && !this.isCopy && d.from < this.id)) {
         this.knownTerm = d.term;
