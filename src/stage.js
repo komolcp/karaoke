@@ -1,4 +1,5 @@
 import { chordName, shown, drawDiagram } from './chords.js';
+import { drawWallpaper } from './wallpapers.js';
 // Renders the karaoke stage (background, video, title card, 2-line lyrics with sweep highlight) to a 1920x1080 canvas.
 export const W = 1920, H = 1080;
 
@@ -22,7 +23,9 @@ export class Stage {
     this.layoutCache = new WeakMap();
     this.t0 = performance.now();
     this.guitar = null; // {chords, times, shift, capo, simple, names, diagrams}
+    this.wallpaper = 'nebula';
   }
+  setWallpaper(id) { this.wallpaper = id || 'nebula'; }
   setTheme(name) { this.theme = THEMES[name] || THEMES.blue; this.layoutCache = new WeakMap(); }
   setSong(song, mediaEl) { this.song = song; this.media = mediaEl; this.layoutCache = new WeakMap(); }
   showOsd(text, ms = 1800) { this.osd = text; this.osdUntil = performance.now() + ms; }
@@ -36,9 +39,11 @@ export class Stage {
     if (isVideo) this.drawCover(this.media, this.media.videoWidth, this.media.videoHeight, '#000');
     else this.drawBackground(now);
 
+    this.pill = false;
     if (!song) this.drawIdle(state);
     else if (song.kind === 'midi' || (song.lyrics && song.lyrics.length)) this.drawKaraoke(time, song, state);
     else if (song.kind === 'audio') this.drawAudioCard(time, song);
+    else if (song.kind === 'video' && state.showTitle !== false) this.drawNowPill(song);
 
     if (state.loading) this.drawCenterNote(state.loading);
     if (this.osd && now < this.osdUntil) this.drawOsd(this.osd);
@@ -67,32 +72,8 @@ export class Stage {
       const w = el.videoWidth || el.naturalWidth, h = el.videoHeight || el.naturalHeight;
       if (w && h) { this.drawCover(el, w, h, '#000'); c.fillStyle = 'rgba(0,0,0,0.25)'; c.fillRect(0, 0, W, H); return; }
     }
-    // built-in animated background
-    const t = (now - this.t0) / 1000;
-    const g = c.createLinearGradient(0, 0, W, H);
-    g.addColorStop(0, '#060b26'); g.addColorStop(0.55, '#141a4a'); g.addColorStop(1, '#2a0d3d');
-    c.fillStyle = g; c.fillRect(0, 0, W, H);
-    c.globalCompositeOperation = 'lighter';
-    const blobs = [
-      [0.25, 0.3, 520, '#1d4bff', 0.13], [0.75, 0.35, 600, '#b0249b', 0.11], [0.5, 0.8, 700, '#0ab3c9', 0.08],
-    ];
-    blobs.forEach(([x, y, r, col, sp], i) => {
-      const cx = W * (x + 0.08 * Math.sin(t * sp + i * 2)), cy = H * (y + 0.07 * Math.cos(t * sp * 1.3 + i));
-      const rg = c.createRadialGradient(cx, cy, 0, cx, cy, r);
-      rg.addColorStop(0, col + '66'); rg.addColorStop(1, col + '00');
-      c.fillStyle = rg; c.fillRect(0, 0, W, H);
-    });
-    c.globalCompositeOperation = 'source-over';
-    // floating sparkles
-    c.fillStyle = 'rgba(255,255,255,0.5)';
-    for (let i = 0; i < 40; i++) {
-      const x = ((i * 397) % W + t * (10 + (i % 5) * 6)) % W;
-      const y = H - (((i * 211) % H + t * (18 + (i % 7) * 5)) % H);
-      const r = 1 + (i % 3);
-      c.globalAlpha = 0.25 + 0.25 * Math.sin(t * 2 + i);
-      c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
-    }
-    c.globalAlpha = 1;
+    // built-in animated wallpaper
+    drawWallpaper(c, this.wallpaper, (now - this.t0) / 1000, W, H);
   }
 
   text(str, x, y, size, opts = {}) {
@@ -124,12 +105,36 @@ export class Stage {
     this.text(msg, W - w / 2 - 50, 122, 56, { stroke: false, color: this.theme.accent });
   }
 
+  /** small reminder of the song in the top-left corner */
+  drawNowPill(song) {
+    const c = this.ctx, x = 36, y = 30, h = 64, size = 34;
+    const title = song.title || '', artist = song.artist || '';
+    c.font = `600 ${size}px ${FONT}`;
+    const fit = (t, max) => { if (c.measureText(t).width <= max) return t; while (t.length > 1 && c.measureText(t + '…').width > max) t = t.slice(0, -1); return t + '…'; };
+    const tt = fit(title, 760), tw = c.measureText(tt).width;
+    c.font = `500 ${size * 0.8}px ${FONT}`;
+    const at = artist ? fit(artist, 420) : '', aw = at ? c.measureText(at).width + 22 : 0;
+    const w = 72 + tw + aw + 26;
+    c.save();
+    c.fillStyle = 'rgba(6,9,32,0.58)'; roundRect(c, x, y, w, h, h / 2); c.fill();
+    c.lineWidth = 2; c.strokeStyle = 'rgba(139,180,255,0.35)'; roundRect(c, x, y, w, h, h / 2); c.stroke();
+    const g = c.createLinearGradient(x, y, x + 56, y + h); g.addColorStop(0, '#22e3ff'); g.addColorStop(1, '#a855f7');
+    c.fillStyle = g; c.beginPath(); c.arc(x + h / 2, y + h / 2, h / 2 - 8, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#fff'; c.font = `700 30px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('♪', x + h / 2, y + h / 2 + 1);
+    c.textAlign = 'left'; c.textBaseline = 'middle';
+    c.font = `600 ${size}px ${FONT}`; c.fillStyle = '#ffffff'; c.fillText(tt, x + 70, y + h / 2 + 1);
+    if (at) { c.font = `500 ${size * 0.8}px ${FONT}`; c.fillStyle = '#9fe9ff'; c.fillText(at, x + 70 + tw + 22, y + h / 2 + 2); }
+    c.restore();
+    this.pill = true;
+  }
+
   drawRec(now) {
     const c = this.ctx;
     c.globalAlpha = 0.6 + 0.4 * Math.sin(now / 250);
-    c.fillStyle = '#ff2e3b'; c.beginPath(); c.arc(80, 90, 22, 0, Math.PI * 2); c.fill();
+    const y0 = this.pill ? 128 : 90;
+    c.fillStyle = '#ff2e3b'; c.beginPath(); c.arc(80, y0, 22, 0, Math.PI * 2); c.fill();
     c.globalAlpha = 1;
-    this.text('REC', 120, 108, 48, { align: 'left', weight: 700, color: '#ff4d57' });
+    this.text('REC', 120, y0 + 18, 48, { align: 'left', weight: 700, color: '#ff4d57' });
   }
 
   drawAudioCard(time, song) {
@@ -148,7 +153,8 @@ export class Stage {
     const lines = song.lyrics || [];
     const first = lines.length ? lines[0].start : 0;
     // title card
-    if (time < Math.max(first - 0.8, 4) && song.kind === 'midi') {
+    const titleCard = time < Math.max(first - 0.8, 4) && song.kind === 'midi';
+    if (titleCard) {
       const a = Math.min(1, Math.max(0, (Math.max(first - 0.8, 4) - time) / 0.8));
       this.ctx.globalAlpha = a;
       this.text(song.title || '', W / 2, 330, 120, { weight: 700 });
@@ -157,6 +163,7 @@ export class Stage {
       if (meta) this.text(meta, W / 2, 530, 44, { weight: 400, color: '#d7dcff' });
       this.ctx.globalAlpha = 1;
     }
+    else if (state.showTitle !== false) this.drawNowPill(song);
     this.drawNextUp(time, song);
     if (!lines.length) return;
 
@@ -289,7 +296,7 @@ export class Stage {
   }
 
   drawChordBox(time, G) {
-    const c = this.ctx, x = 40, y = this.recOn ? 140 : 40, w = 330, h = G.diagrams ? 440 : 210;
+    const c = this.ctx, x = 40, y = this.recOn ? 170 : 112, w = 330, h = G.diagrams ? 440 : 210;
     const i = this.chordAt(G, time);
     const curC = i >= 0 ? G.chords[i] : null;
     let ni = i + 1; while (ni < G.chords.length && G.chords[ni].r < 0) ni++;

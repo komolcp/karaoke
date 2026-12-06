@@ -30,7 +30,7 @@ const FAKE_YT = `window.YT = { Player: class {
   // library: badge + menu item
   await p.fill('#q', 'ใจสั่ง'); await p.waitForTimeout(400);
   const badges = await p.$$eval('.vrow', (r) => r.filter((x) => x.style.display !== 'none').map((x) => x.querySelector('.c-type').innerText.replace(/\s+/g, '')));
-  console.log('rows type column:', JSON.stringify(badges)); assert.ok(badges.some((b) => /EMK▶/.test(b)), 'badge on the EMK');
+  console.log('rows type column:', JSON.stringify(badges)); assert.ok(badges.some((b) => /EMK.*▶/.test(b)), 'badge on the EMK');
   await p.click('.vrow[data-i="0"]', { button: 'right' }); await p.waitForTimeout(300);
   console.log('menu:', await p.textContent('#smYt'), 'hidden', await p.evaluate(() => document.getElementById('smYt').hidden));
   await p.click('#smYt'); await p.waitForTimeout(800);

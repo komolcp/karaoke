@@ -15,7 +15,7 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="logo">♪</span><span class="brand-t">คาราโอเกะ</span></div>
+  <div class="brand"><span class="logo"><i data-i="mic-vocal"></i></span><span class="brand-t">คาราโอเกะ</span></div>
   <div class="search">
     <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M10 2a8 8 0 0 1 6.32 12.9l5.4 5.39-1.42 1.42-5.39-5.4A8 8 0 1 1 10 2Zm0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z"/></svg>
     <input id="q" type="search" name="karaoke-song-search" placeholder="ค้นหาชื่อเพลง ศิลปิน หรือรหัส" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" data-lpignore="true" data-1p-ignore data-form-type="other">
@@ -25,14 +25,14 @@
     <button data-f="midi">MIDI</button>
     <button data-f="audio">MP3</button>
     <button data-f="video">วิดีโอ</button>
-    <button data-f="fav">★ โปรด</button>
-    <button data-f="pl">📂 Playlist</button>
-    <button data-f="yt" class="t-ytab">▶ YouTube</button>
+    <button data-f="fav"><i data-i="star"></i> โปรด</button>
+    <button data-f="pl"><i data-i="list-music"></i> Playlist</button>
+    <button data-f="yt" class="t-ytab"><i data-i="youtube"></i> YouTube</button>
     <button data-f="hist">ล่าสุด</button>
   </nav>
   <div class="topbtns">
     <button id="roomChip" class="roomchip" title="ระบบห้อง">…</button>
-    <button id="btnSettings" class="ghost" title="ตั้งค่า">⚙<span class="lbl"> ตั้งค่า</span></button>
+    <button id="btnSettings" class="ghost" title="ตั้งค่า"><i data-i="settings"></i><span class="lbl"> ตั้งค่า</span></button>
     <button id="btnQuit" class="ghost quit" title="ปิดโปรแกรม"><svg class="ico-power" viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true"><path d="M12 3v9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/><path d="M6.3 6.9a8 8 0 1 0 11.4 0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg><span class="lbl"> ปิด</span></button>
   </div>
 </header>
@@ -42,23 +42,23 @@
     <div class="plbar ytbar" id="ytBar" hidden>
       <input id="ytQ" placeholder="ค้นหาชื่อเพลงบน YouTube หรือวางลิงก์คลิป" autocomplete="off" data-lpignore="true">
       <button id="ytGo" class="primary">ค้นหา</button>
-      <button id="ytFavBtn" title="คลิปที่กดดาวไว้">★ คลิปโปรด</button>
-      <button id="ytWeb" hidden title="ค้นบน YouTube จริง (นับโควตา ประมาณ 100 ครั้งต่อวัน)">🔎 ค้นบน YouTube</button>
+      <button id="ytFavBtn" title="คลิปที่กดดาวไว้"><i data-i="star"></i> คลิปโปรด</button>
+      <button id="ytWeb" hidden title="ค้นบน YouTube จริง (นับโควตา ประมาณ 100 ครั้งต่อวัน)"><i data-i="search"></i> ค้นบน YouTube</button>
     </div>
     <div class="plbar" id="plBar" hidden>
       <select id="plSel" aria-label="เลือก Playlist"></select>
-      <button id="plQueue" class="primary" title="ใส่ทุกเพลงใน Playlist นี้เข้าคิว">▶ ใส่ทั้งหมดเข้าคิว</button>
-      <button id="plShuffle" title="สุ่มลำดับแล้วใส่เข้าคิว">🔀 สุ่ม</button>
-      <button id="plNew" title="สร้าง Playlist ใหม่">＋ สร้าง</button>
-      <button id="plRename" title="เปลี่ยนชื่อ">✎</button>
-      <button id="plDelete" title="ลบ Playlist">🗑</button>
+      <button id="plQueue" class="primary" title="ใส่ทุกเพลงใน Playlist นี้เข้าคิว"><i data-i="list-plus"></i> ใส่ทั้งหมดเข้าคิว</button>
+      <button id="plShuffle" title="สุ่มลำดับแล้วใส่เข้าคิว"><i data-i="shuffle"></i> สุ่ม</button>
+      <button id="plNew" title="สร้าง Playlist ใหม่"><i data-i="plus"></i> สร้าง</button>
+      <button id="plRename" title="เปลี่ยนชื่อ"><i data-i="pencil"></i></button>
+      <button id="plDelete" title="ลบ Playlist"><i data-i="trash-2"></i></button>
     </div>
     <div class="thead"><span class="c-code">รหัส</span><span class="c-title">ชื่อเพลง</span><span class="c-artist">ศิลปิน</span><span class="c-key">คีย์</span><span class="c-type">ชนิด</span><span class="c-fav"></span></div>
     <div class="vlist" id="vlist" tabindex="0"><div class="vspacer" id="vspacer"></div></div>
     <div class="ytgrid" id="ytGrid" hidden></div>
     <div class="libfoot"><span id="libCount">–</span><select id="libSel" class="libsel" hidden title="เลือกคลังเพลง"></select><span id="scanStatus"></span></div>
     <div class="empty" id="emptyLib" hidden>
-      <div class="empty-icon">🎤</div>
+      <div class="empty-icon"><i data-i="mic-vocal"></i></div>
       <h2 id="emptyTitle">ยังไม่มีเพลงในคลัง</h2>
       <p id="emptyText">กด "อัปเดตรายชื่อเพลง" เพื่อสแกนโฟลเดอร์เพลงใน Google Drive</p>
       <button id="btnEmptyScan" class="primary">อัปเดตรายชื่อเพลง</button>
@@ -69,11 +69,12 @@
     <div class="preview" id="previewBox">
       <canvas id="preview" width="960" height="540"></canvas>
       <div id="ytBox" class="ytbox" hidden></div>
+      <div id="ytPill" class="ytpill" hidden></div>
       <div class="pv-tools">
-        <button id="btnLyr" title="เนื้อเพลงทั้งเพลงจากเพลง MIDI ชื่อเดียวกันในคลัง" hidden>📄<span class="lbl"> เนื้อเพลง</span></button>
-        <button id="btnBig" class="pc-only" title="ขยายจอเนื้อร้อง / กลับขนาดเดิม">⇔<span class="lbl"> จอใหญ่</span></button>
-        <button id="btnTV" title="เปิดจอเนื้อร้องในหน้าต่างใหม่ ลากไปจอทีวี (F10)">📺<span class="lbl"> จอที่สอง</span></button>
-        <button id="btnFull" title="เต็มจอ (F11)">⛶</button>
+        <button id="btnLyr" title="เนื้อเพลงทั้งเพลงจากเพลง MIDI ชื่อเดียวกันในคลัง" hidden><i data-i="file-text"></i><span class="lbl"> เนื้อเพลง</span></button>
+        <button id="btnBig" class="pc-only" title="ขยายจอเนื้อร้อง / กลับขนาดเดิม"><i data-i="scaling"></i><span class="lbl"> จอใหญ่</span></button>
+        <button id="btnTV" title="เปิดจอเนื้อร้องในหน้าต่างใหม่ ลากไปจอทีวี (F10)"><i data-i="tv"></i><span class="lbl"> จอที่สอง</span></button>
+        <button id="btnFull" title="เต็มจอ (F11)"><i data-i="expand"></i></button>
       </div>
     </div>
     <div class="nowplaying">
@@ -89,10 +90,10 @@
 </main>
 
 <nav class="mtabs" id="mtabs">
-  <button data-p="lib" class="on">🎵<span>เพลง</span></button>
-  <button data-p="queue">📋<span>คิว <b id="mqCount">0</b></span></button>
-  <button data-p="stage">📺<span>จอ</span></button>
-  <button data-p="ctl">🎚<span>ปรับเสียง</span></button>
+  <button data-p="lib" class="on"><i data-i="music"></i><span>เพลง</span></button>
+  <button data-p="queue"><i data-i="list-ordered"></i><span>คิว <b id="mqCount">0</b></span></button>
+  <button data-p="stage"><i data-i="monitor"></i><span>จอ</span></button>
+  <button data-p="ctl"><i data-i="sliders-vertical"></i><span>ปรับเสียง</span></button>
 </nav>
 
 <footer class="kpanel" id="bar">
@@ -104,12 +105,12 @@
   </div>
   <div class="kp-body">
     <div class="kp-btns">
-      <button id="btnMic" class="kp-btn" title="เปิด/ปิดไมโครโฟน"><i class="led"></i><span class="ic">🎤</span><span>เปิดไมค์</span></button>
-      <button id="btnSearch" class="kp-btn" title="ค้นหาเพลง (พิมพ์ได้เลย)"><span class="ic">🔍</span><span>ค้นหา</span></button>
-      <button id="btnMedley" class="kp-btn" title="เพลงต่อเนื่อง"><i class="led"></i><span class="ic">🔀</span><span id="medleyLbl">เมดเลย์</span></button>
-      <button id="btnMelody" class="kp-btn on" title="เสียงนำร้องของไฟล์ MIDI (F8)"><i class="led"></i><span class="ic">🎵</span><span>เมโลดี้</span></button>
-      <button id="btnGuitar" class="kp-btn" title="แสดงคอร์ดกีตาร์บนเนื้อร้อง (กดเพื่อเปิด และตั้งค่าคาโป้)"><i class="led"></i><span class="ic">🎸</span><span>กีตาร์</span></button>
-      <button id="btnTuner" class="kp-btn" title="ตั้งสายกีตาร์"><span class="ic">🎚️</span><span>ตั้งสาย</span></button>
+      <button id="btnMic" class="kp-btn" title="เปิด/ปิดไมโครโฟน"><i class="led"></i><span class="ic"><i data-i="mic"></i></span><span>เปิดไมค์</span></button>
+      <button id="btnSearch" class="kp-btn" title="ค้นหาเพลง (พิมพ์ได้เลย)"><span class="ic"><i data-i="search"></i></span><span>ค้นหา</span></button>
+      <button id="btnMedley" class="kp-btn" title="เพลงต่อเนื่อง"><i class="led"></i><span class="ic"><i data-i="shuffle"></i></span><span id="medleyLbl">เมดเลย์</span></button>
+      <button id="btnMelody" class="kp-btn on" title="เสียงนำร้องของไฟล์ MIDI (F8)"><i class="led"></i><span class="ic"><i data-i="music-4"></i></span><span>เมโลดี้</span></button>
+      <button id="btnGuitar" class="kp-btn" title="แสดงคอร์ดกีตาร์บนเนื้อร้อง (กดเพื่อเปิด และตั้งค่าคาโป้)"><i class="led"></i><span class="ic"><i data-i="guitar"></i></span><span>กีตาร์</span></button>
+      <button id="btnTuner" class="kp-btn" title="ตั้งสายกีตาร์"><span class="ic"><i data-i="gauge"></i></span><span>ตั้งสาย</span></button>
     </div>
     <div class="kp-now">
       <div class="kp-np">
@@ -118,11 +119,11 @@
       </div>
       <div class="kp-time"><span class="kp-t"><span id="tCur">0:00</span> / <span id="tDur">0:00</span></span><span class="kp-pct" id="kpPct">0%</span><input id="seek" type="range" min="0" max="1000" value="0" aria-label="ตำแหน่งเพลง"></div>
       <div class="transport">
-        <button id="btnRew" title="ย้อน 10 วินาที">⏪</button>
-        <button id="btnStop" title="หยุด (Esc)">■</button>
-        <button id="btnPlay" class="big" title="เล่น / หยุดชั่วคราว (Space)">▶</button>
-        <button id="btnNext" title="เพลงถัดไป (F2)">⏭</button>
-        <button id="btnFwd" title="ข้ามไป 10 วินาที">⏩</button>
+        <button id="btnRew" title="ย้อน 10 วินาที"><i data-i="rewind"></i></button>
+        <button id="btnStop" title="หยุด (Esc)"><i data-i="square"></i></button>
+        <button id="btnPlay" class="big" title="เล่น / หยุดชั่วคราว (Space)"><i data-i="play"></i></button>
+        <button id="btnNext" title="เพลงถัดไป (F2)"><i data-i="skip-forward"></i></button>
+        <button id="btnFwd" title="ข้ามไป 10 วินาที"><i data-i="fast-forward"></i></button>
       </div>
     </div>
     <div class="kp-midi">
@@ -164,27 +165,27 @@
 
 <div class="modal" id="settings" hidden>
   <div class="sheet">
-    <div class="sheet-head"><h2>ตั้งค่า</h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-head"><h2>ตั้งค่า</h2><button class="x" data-close><i data-i="x"></i></button></div>
     <div class="sheet-body">
       <section>
         <h3>คลังเพลง Google Drive</h3>
         <div class="row"><span id="connInfo" class="path"></span></div>
         <div class="row"><button id="btnRescan" class="primary">อัปเดตรายชื่อเพลง</button><button id="btnReconnect">เปลี่ยนการเชื่อมต่อ</button></div>
         <p class="hint">เพิ่มเพลงลงโฟลเดอร์ใน Drive แล้วกด "อัปเดตรายชื่อเพลง" ทุกเครื่องจะเห็นเพลงใหม่ แก้ชื่อเพลงหรือศิลปินได้ในชีต Karaoke Songs</p>
-        <div class="row"><button id="btnPcImport">📂 อ่านข้อมูลเพลงจากโฟลเดอร์ใน PC (เร็ว)</button><button id="btnImportSheet">📥 นำเข้าจากชีตเดิม</button></div>
+        <div class="row"><button id="btnPcImport"><i data-i="folder-open"></i> อ่านข้อมูลเพลงจากโฟลเดอร์ใน PC (เร็ว)</button><button id="btnImportSheet"><i data-i="sheet"></i> นำเข้าจากชีตเดิม</button></div>
         <p class="hint">ใช้บน PC ด้วย Chrome: เลือกโฟลเดอร์เพลงในเครื่องที่โครงสร้างเหมือนใน Drive โปรแกรมจะอ่านชื่อเพลง ศิลปิน คีย์ จากไฟล์ในเครื่องแทนการดาวน์โหลด (ไฟล์เพลงไม่ถูกอัปโหลด) ไฟล์ที่หาไม่เจอจะอ่านจาก Drive ตามปกติ</p>
       </section>
       <section>
         <h3>สารบัญ YouTube (ค้นหาฟรี ไม่ใช้โควตา)</h3>
         <p id="ytIdxInfo" class="hint">–</p>
         <div id="ytChList" class="lib-list"></div>
-        <div class="lib-add yt-add"><input id="ytChUrl" placeholder="ลิงก์ช่อง YouTube เช่น https://www.youtube.com/@gmmkaraoke" autocomplete="off"><button id="ytChAdd">＋ เพิ่มช่อง</button><button id="ytIdxRun">🔄 อัปเดตสารบัญตอนนี้</button></div>
+        <div class="lib-add yt-add"><input id="ytChUrl" placeholder="ลิงก์ช่อง YouTube เช่น https://www.youtube.com/@gmmkaraoke" autocomplete="off"><button id="ytChAdd"><i data-i="plus"></i> เพิ่มช่อง</button><button id="ytIdxRun"><i data-i="refresh-cw"></i> อัปเดตสารบัญตอนนี้</button></div>
         <p class="hint">ระบบดึงรายชื่อคลิปทั้งช่อง (ใช้โควตาน้อยมาก) จับคู่กับเพลง MIDI ในคลัง และอัปเดตคลิปใหม่ทุกคืนตี 3 เอง · แท็บ YouTube ค้นจากสารบัญก่อน ถ้าไม่เจอจึงค้นบน YouTube จริง · เพลง MIDI ที่มีคลิปคู่กันมีป้าย ▶</p>
       </section>
       <section>
         <h3>คลังเพลงเพิ่มเติม (บัญชี Google อื่น)</h3>
         <div id="libList" class="lib-list"></div>
-        <div class="lib-add"><input id="libName" placeholder="ชื่อเรียก เช่น บัญชีโรงเรียน" autocomplete="off"><input id="libUrl" placeholder="URL ของ Apps Script ในบัญชีนั้น (…/exec)" autocomplete="off"><input id="libPin" placeholder="PIN" autocomplete="off"><button id="libAdd">＋ เพิ่มคลัง</button></div>
+        <div class="lib-add"><input id="libName" placeholder="ชื่อเรียก เช่น บัญชีโรงเรียน" autocomplete="off"><input id="libUrl" placeholder="URL ของ Apps Script ในบัญชีนั้น (…/exec)" autocomplete="off"><input id="libPin" placeholder="PIN" autocomplete="off"><button id="libAdd"><i data-i="plus"></i> เพิ่มคลัง</button></div>
         <p class="hint">เพลงทุกคลังรวมอยู่ในรายชื่อเดียว เลือกดูทีละคลังได้ที่ด้านล่างรายชื่อ ตั้งค่านี้แยกแต่ละเครื่อง (เครื่อง Copy ต้องเพิ่มคลังเดียวกันจึงจะแสดงเนื้อร้องของเพลงในคลังนั้นได้) · ถ้าเพลงในบัญชีอื่นแชร์โฟลเดอร์ให้บัญชีหลักได้ ใส่ชื่อโฟลเดอร์นั้นเพิ่มใน MUSIC_FOLDER ของคลังหลักได้เลย ไม่ต้องติดตั้งเพิ่ม</p>
       </section>
       <section>
@@ -203,6 +204,11 @@
         <h3>การแสดงผล</h3>
         <div class="row"><label>สีเนื้อร้อง</label><select id="selTheme"><option value="blue">ฟ้า</option><option value="pink">ชมพู</option><option value="gold">ทอง</option><option value="green">เขียว</option></select></div>
         <div class="row"><label><input type="checkbox" id="chkAutoNext"> เล่นเพลงถัดไปในคิวอัตโนมัติ</label></div>
+        <h3>พื้นหลังจอเนื้อร้อง</h3>
+        <div class="wp-grid" id="wpGrid"></div>
+        <div class="row"><label><input type="checkbox" id="chkShowTitle"> แสดงชื่อเพลงเล็ก ๆ ที่มุมจอระหว่างร้อง</label></div>
+        <div class="row"><label><input type="checkbox" id="chkGroupDup"> รวมเพลงชื่อซ้ำเป็นแถวเดียว (แสดงเวอร์ชันที่ดีที่สุด และป้าย ×จำนวน เลือกเวอร์ชันอื่นได้ในเมนูเพลง)</label></div>
+        <p class="hint" id="dupInfo"></p>
         <div class="row"><label><input type="checkbox" id="chkYtInAll"> แสดงคลิป YouTube (จากสารบัญ) ต่อท้ายผลค้นหาในแท็บทั้งหมด</label></div>
       </section>
       <section>
@@ -227,30 +233,31 @@
 
 <div class="modal" id="songMenu" hidden>
   <div class="sheet narrow actions">
-    <div class="sheet-head"><h2 id="smTitle"></h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-head"><h2 id="smTitle"></h2><button class="x" data-close><i data-i="x"></i></button></div>
     <div class="sheet-body">
       <p class="hint" id="smSub"></p>
       <button class="primary wide" id="smQueue">+ เพิ่มเข้าคิว</button>
-      <button class="wide" id="smNext">⚡ แทรกคิวด่วน (ร้องเป็นเพลงถัดไป)</button>
-      <button class="wide" id="smPlay">▶ เล่นทันที</button>
-      <button class="wide yt" id="smYt" hidden>▶ ต่อคิวแบบ YouTube</button>
-      <button class="wide" id="smPl">📂 เพิ่มลง Playlist</button>
-      <button class="wide" id="smPlRemove" hidden>✕ ลบออกจาก Playlist นี้</button>
-      <button class="wide" id="smFav">★ เพลงโปรด</button>
+      <button class="wide" id="smNext"><i data-i="zap"></i> แทรกคิวด่วน (ร้องเป็นเพลงถัดไป)</button>
+      <button class="wide" id="smPlay"><i data-i="play"></i> เล่นทันที</button>
+      <div id="smVers" class="sm-vers"></div>
+      <button class="wide yt" id="smYt" hidden><i data-i="youtube"></i> ต่อคิวแบบ YouTube</button>
+      <button class="wide" id="smPl"><i data-i="list-music"></i> เพิ่มลง Playlist</button>
+      <button class="wide" id="smPlRemove" hidden><i data-i="x"></i> ลบออกจาก Playlist นี้</button>
+      <button class="wide" id="smFav"><i data-i="star"></i> เพลงโปรด</button>
     </div>
   </div>
 </div>
 
 <div class="modal" id="roomModal" hidden>
   <div class="sheet narrow">
-    <div class="sheet-head"><h2>ระบบห้อง Master / Copy</h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-head"><h2>ระบบห้อง Master / Copy</h2><button class="x" data-close><i data-i="x"></i></button></div>
     <div class="sheet-body" id="roomBody"></div>
   </div>
 </div>
 
 <div class="modal" id="reqModal" hidden>
   <div class="sheet narrow">
-    <div class="sheet-head"><h2>👑 ขอเป็น Master</h2></div>
+    <div class="sheet-head"><h2><i data-i="crown"></i> ขอเป็น Master</h2></div>
     <div class="sheet-body">
       <p id="reqText" class="big"></p>
       <p class="hint">ถ้ายอมรับ เสียงเพลงจะย้ายไปออกที่เครื่องนั้น และเครื่องนี้จะเป็น Copy</p>
@@ -260,7 +267,7 @@
 </div>
 
 <div class="lostbar" id="lostBar" hidden>
-  <span>⚠ เครื่อง Master หลุดการเชื่อมต่อ</span>
+  <span><i data-i="triangle-alert"></i> เครื่อง Master หลุดการเชื่อมต่อ</span>
   <button id="btnClaim" class="primary">รับสิทธิ์ Master</button>
 </div>
 
@@ -268,12 +275,12 @@
 
 <div class="modal" id="qMenu" hidden>
   <div class="sheet narrow actions">
-    <div class="sheet-head"><h2 id="qmTitle"></h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-head"><h2 id="qmTitle"></h2><button class="x" data-close><i data-i="x"></i></button></div>
     <div class="sheet-body">
       <p class="hint" id="qmSub"></p>
-      <button class="primary wide" id="qmNext">⚡ แทรกคิวด่วน (ร้องเป็นเพลงถัดไป)</button>
-      <button class="wide" id="qmPlay">▶ ร้องทันที</button>
-      <button class="wide" id="qmRemove">✕ ลบออกจากคิว</button>
+      <button class="primary wide" id="qmNext"><i data-i="zap"></i> แทรกคิวด่วน (ร้องเป็นเพลงถัดไป)</button>
+      <button class="wide" id="qmPlay"><i data-i="play"></i> ร้องทันที</button>
+      <button class="wide" id="qmRemove"><i data-i="trash-2"></i> ลบออกจากคิว</button>
     </div>
   </div>
 </div>
@@ -291,7 +298,7 @@
 
 <div class="modal" id="plPick" hidden>
   <div class="sheet narrow actions">
-    <div class="sheet-head"><h2>เพิ่มลง Playlist</h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-head"><h2>เพิ่มลง Playlist</h2><button class="x" data-close><i data-i="x"></i></button></div>
     <div class="sheet-body">
       <p class="hint" id="ppSong"></p>
       <div id="ppList"></div>
@@ -302,7 +309,7 @@
 
 <div class="modal" id="eqModal" hidden>
   <div class="sheet">
-    <div class="sheet-head"><h2>🎚 ปรับแต่งเสียง</h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-head"><h2><i data-i="sliders-horizontal"></i> ปรับแต่งเสียง</h2><button class="x" data-close><i data-i="x"></i></button></div>
     <div class="sheet-body">
       <p class="hint" id="eqWhere"></p>
       <section>
@@ -327,7 +334,7 @@
 
 <div class="modal" id="mixerModal" hidden>
   <div class="sheet">
-    <div class="sheet-head"><h2>MIXER · 16 ช่อง</h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-head"><h2>MIXER · 16 ช่อง</h2><button class="x" data-close><i data-i="x"></i></button></div>
     <div class="sheet-body">
       <p class="hint" id="mixHint">ปิดเสียง (M) หรือฟังเฉพาะ (S) ทีละช่อง และปรับระดับเสียงแต่ละเครื่องดนตรี ใช้ได้กับเพลง MIDI · ค่าจะรีเซ็ตเมื่อเปลี่ยนเพลง</p>
       <div class="mixer" id="mixer"></div>
@@ -338,7 +345,7 @@
 
 <div class="modal" id="medleyModal" hidden>
   <div class="sheet narrow">
-    <div class="sheet-head"><h2>🔀 เมดเลย์ (เพลงต่อเนื่อง)</h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-head"><h2><i data-i="shuffle"></i> เมดเลย์ (เพลงต่อเนื่อง)</h2><button class="x" data-close><i data-i="x"></i></button></div>
     <div class="sheet-body">
       <div class="medmodes">
         <label><input type="radio" name="medMode" value="off"> <b>ปิด</b><small>เล่นทีละเพลงตามปกติ</small></label>
@@ -356,7 +363,7 @@
 
 <div class="modal" id="guitarModal" hidden>
   <div class="sheet narrow">
-    <div class="sheet-head"><h2>🎸 เล่นกีตาร์ประกอบ</h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-head"><h2><i data-i="guitar"></i> เล่นกีตาร์ประกอบ</h2><button class="x" data-close><i data-i="x"></i></button></div>
     <div class="sheet-body">
       <label class="gt-on"><input type="checkbox" id="gtOn"> <b>แสดงคอร์ดบนจอ (เฉพาะเครื่องนี้)</b></label>
       <div class="miceq">
@@ -365,7 +372,7 @@
         <label><input type="checkbox" id="gtDiagram"> แสดงรูปจับคอร์ด</label>
       </div>
       <p id="gtInfo" class="hint"></p>
-      <div class="row"><button id="gtEdit">✏️ แก้คอร์ดเพลงนี้</button><button id="gtTuner">🎚️ ตั้งสายกีตาร์</button></div>
+      <div class="row"><button id="gtEdit"><i data-i="pencil"></i> แก้คอร์ดเพลงนี้</button><button id="gtTuner"><i data-i="gauge"></i> ตั้งสายกีตาร์</button></div>
       <p class="hint">คอร์ดของเพลง MIDI (EMK / NCN / KAR) โปรแกรมวิเคราะห์จากโน้ตในไฟล์ อาจผิดบางท่อน แก้แล้วบันทึกได้ ทุกเครื่องจะเห็นคอร์ดที่แก้ เมื่อปรับ KEY คอร์ดจะเลื่อนตามเอง ยังไม่รองรับเพลง MP3 / MP4</p>
     </div>
   </div>
@@ -373,7 +380,7 @@
 
 <div class="modal" id="chordEdit" hidden>
   <div class="sheet">
-    <div class="sheet-head"><h2>✏️ แก้คอร์ด <small id="ceTitle"></small></h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-head"><h2><i data-i="pencil"></i> แก้คอร์ด <small id="ceTitle"></small></h2><button class="x" data-close><i data-i="x"></i></button></div>
     <div class="sheet-body">
       <p class="hint" id="ceHint"></p>
       <div id="ceBars" class="ce-bars"></div>
@@ -384,7 +391,7 @@
 
 <div class="modal" id="tunerModal" hidden>
   <div class="sheet narrow">
-    <div class="sheet-head"><h2>🎚️ ตั้งสายกีตาร์</h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-head"><h2><i data-i="gauge"></i> ตั้งสายกีตาร์</h2><button class="x" data-close><i data-i="x"></i></button></div>
     <div class="sheet-body">
       <div class="tn-row"><select id="tnTuning"></select><label>A4 <input type="number" id="tnA4" min="415" max="466" step="1" value="440"> Hz</label></div>
       <div class="tn-dial"><div class="tn-scale"><span>-50</span><span>-25</span><span>0</span><span>+25</span><span>+50</span></div><div class="tn-needle" id="tnNeedle"></div></div>
@@ -398,7 +405,7 @@
 
 <div class="modal" id="lyricsModal" hidden>
   <div class="sheet">
-    <div class="sheet-head"><h2>📄 เนื้อเพลง <small id="lyTitle"></small></h2><button class="x" data-close>✕</button></div>
+    <div class="sheet-head"><h2><i data-i="file-text"></i> เนื้อเพลง <small id="lyTitle"></small></h2><button class="x" data-close><i data-i="x"></i></button></div>
     <div class="sheet-body">
       <div id="lyPick" class="ly-pick"></div>
       <div id="lyText" class="ly-text"></div>

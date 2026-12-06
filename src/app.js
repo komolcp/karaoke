@@ -1,5 +1,7 @@
 import { pickAndIndex, importFromPc } from './localimport.js';
 import { detectChords, chordName, namesFor, parseChord, chordsToText, chordsFromText, bestCapo, shown } from './chords.js';
+import { hydrateIcons, icon } from './icons.js';
+import { WALLPAPERS, drawWallpaper } from './wallpapers.js';
 import { getPlayer, parseYouTube, isYouTubeLink, ytSong, ytThumb, fmtViews, fmtAgo, fmtDur, YT_ERRORS } from './youtube.js';
 import { TUNINGS, detectPitch, nearestString, noteName, midiToHz, hzToMidi } from './tuner.js';
 import { Engine, EQ_FREQS } from './engine.js';
@@ -11,7 +13,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.10.1';
+const APP_VERSION = '3.0.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -25,7 +27,7 @@ const settings = {
   musicVol: LS.get('musicVol', 0.85), micVol: LS.get('micVol', 0.8), echo: LS.get('echo', 0.3), monitorMic: LS.get('monitorMic', false),
   micDevice: LS.get('micDevice', ''),
   guitarOn: LS.get('guitarOn', false), guitarCapo: LS.get('guitarCapo', 'auto'), guitarSimple: LS.get('guitarSimple', false), guitarDiagram: LS.get('guitarDiagram', true),
-  tuning: LS.get('tuning', 'std'), a4: LS.get('a4', 440), ytInAll: LS.get('ytInAll', true),
+  tuning: LS.get('tuning', 'std'), a4: LS.get('a4', 440), groupDup: LS.get('groupDup', true), ytInAll: LS.get('ytInAll', true), wallpaper: LS.get('wallpaper', 'nebula'), showTitle: LS.get('showTitle', true),
 };
 const save = (k, v) => { settings[k] = v; LS.set(k, v); };
 
@@ -166,6 +168,7 @@ async function loadLibrary(quiet) {
         if (x.offline) toast(`คลัง "${b.name}" ออฟไลน์ – ใช้รายชื่อที่เก็บไว้`, { ms: 5000 });
       } catch (e) { toast(`โหลดคลัง "${b.name}" ไม่ได้: ${e.message}`, { err: true, ms: 7000 }); }
     }
+    { const seen = new Set(); all = all.filter((x) => (seen.has(x.id) ? false : (seen.add(x.id), true))); } // the same Drive file listed twice
     library = sortLibrary(all.map(indexSong));
     renderLibSel();
     loadFavs(); loadYtIndex();
@@ -495,6 +498,28 @@ function openLyrics() {
   showLyricsFor(c[0]);
 }
 
+/* ---------------- wallpapers ---------------- */
+function renderWallpapers() {
+  const box = $('wpGrid'); if (box.children.length) { [...box.children].forEach((b) => b.classList.toggle('on', b.dataset.id === settings.wallpaper)); return; }
+  for (const w of WALLPAPERS) {
+    const b = document.createElement('button'); b.dataset.id = w.id; b.title = w.name;
+    const cv = document.createElement('canvas'); cv.width = 320; cv.height = 180;
+    const ctx = cv.getContext('2d'); ctx.scale(320 / 1920, 180 / 1080); drawWallpaper(ctx, w.id, 6, 1920, 1080);
+    const sp = document.createElement('span'); sp.textContent = w.name;
+    b.append(cv, sp); b.classList.toggle('on', w.id === settings.wallpaper);
+    b.onclick = () => { save('wallpaper', w.id); stage.setWallpaper(w.id); renderWallpapers(); stage.showOsd('พื้นหลัง: ' + w.name); };
+    box.append(b);
+  }
+}
+/* the small preview canvas follows its on-screen size (sharp in big-screen / full-screen mode) */
+let fitAt = 0;
+function fitPreview() {
+  const now = performance.now(); if (now - fitAt < 1000) return; fitAt = now;
+  const cv = pvCtx.canvas, r = cv.getBoundingClientRect(); if (!r.width) return;
+  const w = Math.min(1920, Math.round(r.width * (window.devicePixelRatio || 1) / 16) * 16), h = Math.round(w * 9 / 16);
+  if (Math.abs(cv.width - w) > 32) { cv.width = w; cv.height = h; }
+}
+
 /* ---------------- quit ---------------- */
 async function quitApp() {
   const copy = isCopy();
@@ -521,7 +546,18 @@ async function quitApp() {
 
 /* ---------------- search + list ---------------- */
 const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
-function indexSong(s) { s._q = norm(`${s.code} ${s.title} ${s.artist} ${s.folder}`); return s; }
+function indexSong(s) {
+  s._q = norm(`${s.code} ${s.title} ${s.artist} ${s.folder}`);
+  const t = norm(s.title).replace(/\s+/g, ''), a = norm(s.artist).replace(/\s+/g, '');
+  s._dk = s.kind !== 'yt' && t.length >= 2 ? t + '|' + a : ''; // same title + artist = same song (another version)
+  return s;
+}
+/* which version stands for a group of same-name songs: EMK, then other MIDI, MP3, video; with a key; newest */
+const VER_RANK = { emk: 0, mid: 1, midi: 1, kar: 1 };
+function verRank(s) { return (s.kind === 'midi' ? VER_RANK[s.ext] ?? 1 : s.kind === 'audio' ? 3 : 4) * 10 + (s.key ? 0 : 1); }
+function betterVer(a, b) { const d = verRank(a) - verRank(b); return d ? d < 0 : String(a.modified || '') > String(b.modified || ''); }
+function versionsOf(s) { return s._dk ? library.filter((x) => x._dk === s._dk && x.id !== s.id) : []; }
+let dupCount = new Map(), dupLib = null;
 
 function applyFilter() {
   const q = norm($('q').value);
@@ -534,6 +570,13 @@ function applyFilter() {
   else if (filter !== 'all') src = library.filter((s) => s.kind === filter);
   if (extraBe.length && libFilter !== 'all') src = src.filter((s) => (s.src || '') === libFilter);
   view = toks.length ? src.filter((s) => toks.every((t) => s._q.includes(t))) : src;
+  // same song in several versions (different producer / format): one row with a ×N badge
+  if (dupLib !== library) { dupLib = library; dupCount = new Map(); for (const x of library) if (x._dk) dupCount.set(x._dk, (dupCount.get(x._dk) || 0) + 1); }
+  if (settings.groupDup && filter !== 'pl' && filter !== 'hist') {
+    const best = new Map();
+    for (const s of view) { if (!s._dk) continue; const b = best.get(s._dk); if (!b || betterVer(s, b)) best.set(s._dk, s); }
+    if (best.size < view.length) view = view.filter((s) => !s._dk || best.get(s._dk) === s);
+  }
   // searching in "all": clips from the YouTube index that are not already a song in the library, after the songs
   if (filter === 'all' && toks.length && settings.ytInAll && ytIdx.length) {
     const yt = ytIdx.filter((s) => !s.songId && toks.every((t) => s._q.includes(t))).sort((a, b) => (b.views || 0) - (a.views || 0)).slice(0, 300);
@@ -584,6 +627,8 @@ function renderList() {
     c[1].textContent = s.title || ''; c[2].textContent = s.artist || '';
     r.classList.toggle('ytrow', s.kind === 'yt');
     c[4].firstChild.textContent = (s.ext || '').toUpperCase(); c[4].firstChild.className = 't-' + s.kind;
+    const nd = s._dk ? dupCount.get(s._dk) || 0 : 0;
+    c[4].firstChild.textContent = (s.ext || '').toUpperCase() + (nd > 1 ? ' ×' + nd : '');
     const hasYt = s.kind === 'midi' && ytBySong.has(s.id);
     if (hasYt !== !!c[4].children[1]) { if (hasYt) { const y = document.createElement('span'); y.className = 'ytb'; y.textContent = '▶'; y.title = 'มีคลิปคาราโอเกะบน YouTube'; c[4].append(y); } else c[4].children[1].remove(); }
     c[5].classList.toggle('on', favs.has(s.id));
@@ -751,6 +796,18 @@ function openSongMenu(s) {
   $('smSub').textContent = [s.artist, s.code && 'รหัส ' + s.code, s.key && 'คีย์ ' + s.key, KIND_LABEL[s.kind]].filter(Boolean).join(' • ');
   $('smFav').textContent = favs.has(s.id) ? '☆ เอาออกจากเพลงโปรด' : '★ เพิ่มเป็นเพลงโปรด';
   $('smPlRemove').hidden = !(filter === 'pl' && curPl());
+  const vers = versionsOf(s), vb = $('smVers'); vb.innerHTML = '';
+  if (vers.length) {
+    const h = document.createElement('div'); h.className = 'sm-vh'; h.textContent = `เวอร์ชันอื่นของเพลงนี้ (${vers.length})`; vb.append(h);
+    for (const v of vers.sort((a, b) => verRank(a) - verRank(b)).slice(0, 12)) {
+      const b = document.createElement('button'); b.className = 'wide ver';
+      b.innerHTML = `<b></b><small></small>`;
+      b.querySelector('b').textContent = (v.ext || '').toUpperCase() + (v.code ? ' ' + v.code : '') + (v.key ? ' · คีย์ ' + v.key : '');
+      b.querySelector('small').textContent = (v.folder || '') + (v.srcName ? ' · ' + v.srcName : '');
+      b.onclick = () => { $('songMenu').hidden = true; act('add', { song: slim(v) }); toast('ต่อคิว: ' + v.title + ' (' + (v.ext || '').toUpperCase() + ')', { ms: 1800 }); };
+      vb.append(b);
+    }
+  }
   const yts = s.kind === 'midi' ? ytBySong.get(s.id) : null;
   $('smYt').hidden = !yts; if (yts) $('smYt').textContent = `▶ ต่อคิวแบบ YouTube (${yts[0].artist})`;
   $('songMenu').hidden = false;
@@ -1193,8 +1250,8 @@ function renderRoom() {
   const off = !room.online;
   chip.className = 'roomchip' + (room.isCopy ? ' copy' : '') + (off ? ' off' : '');
   chip.innerHTML = room.isCopy
-    ? `<span class="ico">📱</span><span class="rc-t">Copy</span><b>${room.roomCode}</b>${n > 1 ? `<span class="cnt">${n}</span>` : ''}<i class="sync" id="syncDot"></i>`
-    : `<span class="ico">👑</span><span class="rc-t">Master</span><b>${room.roomCode}</b>${n > 1 ? `<span class="cnt">${n}</span>` : ''}`;
+    ? `${icon('smartphone')}<span class="rc-t">Copy</span><b>${room.roomCode}</b>${n > 1 ? `<span class="cnt">${n}</span>` : ''}<i class="sync" id="syncDot"></i>`
+    : `${icon('crown')}<span class="rc-t">Master</span><b>${room.roomCode}</b>${n > 1 ? `<span class="cnt">${n}</span>` : ''}`;
   chip.title = off ? 'ยังไม่ได้เชื่อมต่อระบบห้อง' : room.isCopy ? 'เครื่องนี้เป็น Copy ของห้อง ' + room.roomCode : 'รหัสเครื่องนี้ ' + room.roomCode;
   document.body.classList.toggle('is-copy', room.isCopy);
   const lostNow = room.isCopy && room.lost;
@@ -1205,7 +1262,7 @@ function renderRoom() {
 function renderRoomModal() {
   const b = $('roomBody');
   const mem = room.members.slice().sort((x, y) => (y.role === 'master') - (x.role === 'master') || (x.since || 0) - (y.since || 0));
-  const list = mem.map((m) => `<li class="${m.role}">${m.role === 'master' ? '👑' : '📱'} <span></span>${m.id === room.id ? ' <em>(เครื่องนี้)</em>' : ''}</li>`).join('');
+  const list = mem.map((m) => `<li class="${m.role}">${icon(m.role === 'master' ? 'crown' : 'smartphone')} <span></span>${m.id === room.id ? ' <em>(เครื่องนี้)</em>' : ''}</li>`).join('');
   if (!room.isCopy) {
     b.innerHTML = `
       <p class="hint">เครื่องนี้เป็น <b>Master</b> เสียงเพลงออกที่เครื่องนี้ ให้เครื่องอื่นกด Copy แล้วป้อนรหัสนี้</p>
@@ -1222,7 +1279,7 @@ function renderRoomModal() {
       <div class="bigcode small">${room.roomCode}</div>
       <h3>การซิงค์กับ Master</h3><p class="syncinfo" id="syncInfo">กำลังวัด…</p>
       <h3>เครื่องในห้อง (${mem.length})</h3><ul class="members">${list}</ul>
-      <div class="row"><button id="btnReqMaster" class="primary"${room.pendingReq ? ' disabled' : ''}>${room.pendingReq ? 'รอ Master ตอบรับ…' : '👑 ขอเป็น Master'}</button><button id="btnLeave">ออกจากห้อง</button></div>
+      <div class="row"><button id="btnReqMaster" class="primary"${room.pendingReq ? ' disabled' : ''}>${room.pendingReq ? 'รอ Master ตอบรับ…' : icon('crown') + ' ขอเป็น Master'}</button><button id="btnLeave">ออกจากห้อง</button></div>
       <h3>ชื่อเครื่องนี้</h3>
       <div class="row"><input id="devName" class="namein" maxlength="30"><button id="btnName">บันทึก</button></div>`;
   }
@@ -1371,7 +1428,9 @@ function loop() {
     if (copy) syncFollowMedia();
     guitarTick();
     { const yt = !!(stage.song && stage.song.kind === 'yt'); if ($('btnLyr').hidden === yt) $('btnLyr').hidden = !yt; }
-    stage.draw(t, { loading: loadingMsg, recording: engine.recording, idleHint: be ? (coarse ? 'แตะเพลงเพื่อเข้าคิว' : 'เลือกเพลงแล้วกด Enter เพื่อเข้าคิว') : 'ยังไม่ได้เชื่อมต่อคลังเพลง' });
+    { const yt = settings.showTitle && stage.song && stage.song.kind === 'yt'; const pill = $('ytPill'); if (pill.hidden === !!yt) pill.hidden = !yt; if (yt && pill.dataset.id !== stage.song.id) { pill.dataset.id = stage.song.id; pill.innerHTML = `<b>♪</b><span></span><em></em>`; pill.querySelector('span').textContent = stage.song.title || ''; pill.querySelector('em').textContent = stage.song.artist || ''; } }
+    fitPreview();
+    stage.draw(t, { showTitle: settings.showTitle, loading: loadingMsg, recording: engine.recording, idleHint: be ? (coarse ? 'แตะเพลงเพื่อเข้าคิว' : 'เลือกเพลงแล้วกด Enter เพื่อเข้าคิว') : 'ยังไม่ได้เชื่อมต่อคลังเพลง' });
     pvCtx.drawImage(stage.canvas, 0, 0, pvCtx.canvas.width, pvCtx.canvas.height);
     if (tvCtx) tvCtx.drawImage(stage.canvas, 0, 0, W, H);
     if (!seeking) {
@@ -1379,7 +1438,7 @@ function loop() {
       $('seek').value = d ? Math.round((t / d) * 1000) : 0;
       $('tCur').textContent = fmt(t); $('tDur').textContent = fmt(d);
     }
-    $('btnPlay').textContent = (copy ? follow.base.playing && follow.uid : engine.kind && !engine.paused) ? '❚❚' : '▶';
+    { const playing = !!(copy ? follow.base.playing && follow.uid : engine.kind && !engine.paused); const b = $('btnPlay'); if (b.dataset.st !== String(playing)) { b.dataset.st = String(playing); b.innerHTML = icon(playing ? 'pause' : 'play'); } }
     panelTick(t, copy);
     if (!copy) medleyCheck(t);
     const raf = tv && !tv.closed ? tv.requestAnimationFrame.bind(tv) : requestAnimationFrame;
@@ -1420,6 +1479,9 @@ async function openSettings() {
   $('selTheme').value = settings.theme; $('chkAutoNext').checked = settings.autoNext; $('chkYtInAll').checked = settings.ytInAll; $('chkMonitor').checked = settings.monitorMic;
   renderSfSelect();
   $('appVer').textContent = APP_VERSION;
+  renderWallpapers(); $('chkShowTitle').checked = settings.showTitle; $('chkGroupDup').checked = settings.groupDup;
+  { let groups = 0, extra = 0; for (const n of dupCount.values()) if (n > 1) { groups++; extra += n - 1; }
+    $('dupInfo').textContent = groups ? `พบเพลงชื่อและศิลปินซ้ำกัน ${groups.toLocaleString()} เพลง (เวอร์ชันเพิ่ม ${extra.toLocaleString()} ไฟล์ เช่น ต่างค่าย ต่างชนิดไฟล์ หรืออัปโหลดซ้ำ)` : 'ไม่พบเพลงซ้ำ'; }
   renderLibs(); renderYtChannels();
   const st = await storageInfo();
   $('cacheInfo').textContent = st ? `ใช้ไปแล้ว ${fmtMB(st.used)}${st.quota ? ' จาก ' + fmtMB(st.quota) : ''}` : '';
@@ -1998,12 +2060,13 @@ function applyEngineSettings() {
 }
 /* ---------------- init ---------------- */
 async function init() {
+  hydrateIcons();
   document.body.dataset.pane = 'lib';
   ROW = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--row')) || 40;
   engine = new Engine($('media'));
   engine.onYtShow = () => { $('ytBox').hidden = false; };
   engine.onYtHide = () => { $('ytBox').hidden = true; };
-  stage = new Stage(); stage.setTheme(settings.theme);
+  stage = new Stage(); stage.setTheme(settings.theme); stage.setWallpaper(settings.wallpaper);
   pvCtx = $('preview').getContext('2d');
   sizePreview();
   try { await document.fonts.load('600 40px Kanit', 'ก'); } catch { }
@@ -2129,7 +2192,7 @@ function wire() {
   vol('micVol', 'micVol', (v) => { engine.setMicVol(v); $('micVolV').textContent = Math.round(v * 100) + '%'; });
   vol('echo', 'echo', (v) => engine.setEcho(v));
   $('btnSettings').onclick = openSettings;
-  for (const id of ['settings', 'songMenu', 'roomModal', 'qMenu', 'plPick', 'eqModal', 'mixerModal', 'medleyModal', 'guitarModal', 'chordEdit', 'tunerModal', 'lyricsModal']) $(id).addEventListener('click', (e) => { if (e.target.id === id || e.target.dataset.close != null) $(id).hidden = true; });
+  for (const id of ['settings', 'songMenu', 'roomModal', 'qMenu', 'plPick', 'eqModal', 'mixerModal', 'medleyModal', 'guitarModal', 'chordEdit', 'tunerModal', 'lyricsModal']) $(id).addEventListener('click', (e) => { if (e.target.id === id || e.target.closest('[data-close]')) $(id).hidden = true; });
   $('btnEmptyScan').onclick = () => rescan();
   $('btnRescan').onclick = () => { $('settings').hidden = true; rescan(); };
   $('btnPcImport').onclick = () => pcImport();
@@ -2175,6 +2238,8 @@ function wire() {
   $('selMic').onchange = async (e) => { save('micDevice', e.target.value); if (micOn) toggleMic(true); };
   $('chkAutoNext').onchange = (e) => save('autoNext', e.target.checked);
   $('chkYtInAll').onchange = (e) => { save('ytInAll', e.target.checked); applyFilter(); };
+  $('chkShowTitle').onchange = (e) => save('showTitle', e.target.checked);
+  $('chkGroupDup').onchange = (e) => { save('groupDup', e.target.checked); applyFilter(); };
   $('chkMonitor').onchange = (e) => { save('monitorMic', e.target.checked); engine.setMonitor(settings.monitorMic); };
   document.addEventListener('pointerdown', unlockMedia, { capture: true });
   document.addEventListener('keydown', unlockMedia, { capture: true, once: true });
