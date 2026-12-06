@@ -1,6 +1,6 @@
 import { pickAndIndex, importFromPc } from './localimport.js';
 import { detectChords, chordName, namesFor, parseChord, chordsToText, chordsFromText, bestCapo, shown } from './chords.js';
-import { getPlayer, parseYouTube, isYouTubeLink, ytSong, YT_ERRORS } from './youtube.js';
+import { getPlayer, parseYouTube, isYouTubeLink, ytSong, ytThumb, YT_ERRORS } from './youtube.js';
 import { TUNINGS, detectPitch, nearestString, noteName, midiToHz, hzToMidi } from './tuner.js';
 import { Engine, EQ_FREQS } from './engine.js';
 import { Stage, W, H } from './stage.js';
@@ -11,7 +11,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.8.2';
+const APP_VERSION = '2.8.3';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -507,6 +507,7 @@ function applyFilter() {
   view = toks.length ? src.filter((s) => toks.every((t) => s._q.includes(t))) : src;
   $('plBar').hidden = filter !== 'pl';
   $('ytBar').hidden = filter !== 'yt';
+  $('ytGrid').hidden = filter !== 'yt'; $('vlist').hidden = filter === 'yt'; document.querySelector('.thead').hidden = filter === 'yt';
   if (toks.length) {
     const ex = view.findIndex((s) => norm(s.code) === q);
     if (ex > 0) { const [x] = view.splice(ex, 1); view.unshift(x); }
@@ -516,6 +517,7 @@ function applyFilter() {
   $('vlist').scrollTop = 0;
   $('libCount').textContent = `${view.length.toLocaleString()} เพลง` + (view.length !== library.length ? ` จาก ${library.length.toLocaleString()}` : '');
   $('emptyLib').hidden = library.length > 0;
+  if (filter === 'yt') renderYtGrid();
   if (filter === 'yt') $('libCount').textContent = ytMode === 'search' ? `ผลค้นหา YouTube ${view.length} คลิป` : (view.length ? `คลิปโปรด ${view.length} คลิป` : 'ค้นหาชื่อเพลง หรือวางลิงก์ YouTube แล้วกด ค้นหา');
   if (filter === 'pl' && library.length && !view.length && !toks.length) $('libCount').textContent = curPl() ? 'Playlist นี้ยังไม่มีเพลง – เปิดเมนูของเพลงแล้วกด "เพิ่มลง Playlist"' : 'ยังไม่มี Playlist – กด ＋ สร้าง';
   renderList();
@@ -566,6 +568,7 @@ async function toggleFav(s) {
   saveFavsLocal(); renderList();
   if (filter === 'fav' || filter === 'yt') applyFilter();
   if (!be) return;
+
   try { await be.post('favSet', { items: [favPayload(s, on)], by: LS.get('deviceName', '') }); room && room.send('fav', {}); }
   catch (e) { toast(/ไม่รู้จักคำสั่ง/.test(e.message) ? 'ดาวเก็บไว้ในเครื่องนี้เท่านั้น – อัปเดต Apps Script เป็นเวอร์ชัน 1.8 เพื่อให้ทุกเครื่องเห็น' : 'บันทึกดาวลงชีตไม่สำเร็จ: ' + e.message, { err: true, ms: 6000 }); }
 }
@@ -612,6 +615,23 @@ async function ytGo() {
     toast(/ไม่รู้จักคำสั่ง/.test(e.message) ? 'ต้องอัปเดต Apps Script เป็นเวอร์ชัน 1.8 ก่อน จึงจะใช้ YouTube ได้' : e.message, { err: true, ms: 9000 });
     applyFilter();
   } finally { btn.disabled = false; }
+}
+
+function renderYtGrid() {
+  const g = $('ytGrid'); g.innerHTML = '';
+  if (!view.length) { g.innerHTML = `<div class="ytempty">${ytMode === 'search' ? 'ไม่พบคลิป' : 'พิมพ์ชื่อเพลงแล้วกด ค้นหา หรือวางลิงก์คลิป YouTube<br>คลิปที่กดดาวไว้จะแสดงที่นี่'}</div>`; return; }
+  for (const s of view) {
+    const c = document.createElement('div'); c.className = 'ytcard';
+    c.innerHTML = `<div class="th" title="เล่นเลย"><img loading="lazy" alt=""><span class="play">▶</span></div><div class="tx"><b></b><small></small></div><div class="bt"><button class="q">＋ คิว</button><button class="n">▶ เล่นเลย</button><button class="fav" title="คลิปโปรด">★</button></div>`;
+    c.querySelector('img').src = s.thumb || ytThumb(s.ytId);
+    c.querySelector('b').textContent = s.title; c.querySelector('small').textContent = s.artist || '';
+    const fav = c.querySelector('.fav'); fav.classList.toggle('on', favs.has(s.id));
+    c.querySelector('.q').onclick = () => { act('add', { song: slim(s) }); toast('ใส่คิวแล้ว: ' + s.title, { ms: 1800 }); };
+    const now = () => act('add', { song: slim(s), now: true });
+    c.querySelector('.n').onclick = now; c.querySelector('.th').onclick = now;
+    fav.onclick = () => toggleFav(s);
+    g.append(c);
+  }
 }
 
 /* YouTube player (Master only; Copy devices show the title) */
@@ -714,7 +734,8 @@ function renderQueue() {
     const li = document.createElement('li');
     li.draggable = !coarse; li.dataset.i = i;
     if (i === qSel) li.className = 'sel';
-    li.innerHTML = `<div class="qt"><b></b><small></small></div><span class="qbtns">${coarse ? '<button class="link qup" title="เลื่อนขึ้น">▲</button>' : ''}<button class="qx link" title="ลบออกจากคิว">✕</button></span>`;
+    if (s.kind === 'yt') li.classList.add('qyt');
+    li.innerHTML = (s.kind === 'yt' ? `<img class="qth" loading="lazy" alt="" src="${esc(s.thumb || ytThumb(s.ytId))}">` : '') + `<div class="qt"><b></b><small></small></div><span class="qbtns">${coarse ? '<button class="link qup" title="เลื่อนขึ้น">▲</button>' : ''}<button class="qx link" title="ลบออกจากคิว">✕</button></span>`;
     li.querySelector('b').textContent = s.title;
     li.querySelector('small').textContent = [s.artist, KIND_LABEL[s.kind], s.code].filter(Boolean).join(' • ');
     li.querySelector('.qx').onclick = (e) => { e.stopPropagation(); act('remove', { uid: s.uid }); };
@@ -2005,6 +2026,8 @@ function wire() {
   $('libAdd').onclick = () => addLib();
   $('ytGo').onclick = () => ytGo();
   $('btnLyr').onclick = () => openLyrics();
+  document.body.classList.toggle('bigstage', LS.get('bigStage', false));
+  $('btnBig').onclick = () => { const on = !document.body.classList.contains('bigstage'); document.body.classList.toggle('bigstage', on); LS.set('bigStage', on); };
   $('ytQ').onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); ytGo(); } };
   $('ytFavBtn').onclick = () => { $('ytQ').value = ''; ytMode = 'fav'; loadFavs(true); applyFilter(); };
   $('btnImportSheet').onclick = () => importOldSheet();

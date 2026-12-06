@@ -46,6 +46,7 @@ export const isYouTubeLink = (t) => /youtu\.?be/i.test(String(t || ''));
 
 /** a YouTube clip as a song for the list / queue / playlists */
 export function ytSong({ v, title, channel, thumb }) {
-  return { id: 'yt:' + v, ytId: v, kind: 'yt', ext: 'yt', code: '', title: title || 'YouTube ' + v, artist: channel || 'YouTube', key: '', thumb: thumb || '', folder: 'YouTube' };
+  return { id: 'yt:' + v, ytId: v, kind: 'yt', ext: 'yt', code: '', title: title || 'YouTube ' + v, artist: channel || 'YouTube', key: '', thumb: thumb || ytThumb(v), folder: 'YouTube' };
 }
+export const ytThumb = (v, size = 'mqdefault') => `https://i.ytimg.com/vi/${v}/${size}.jpg`;
 export const YT_ERRORS = { 2: 'ลิงก์คลิปไม่ถูกต้อง', 5: 'เครื่องนี้เล่นคลิปนี้ไม่ได้', 100: 'คลิปถูกลบหรือเป็นคลิปส่วนตัว', 101: 'เจ้าของคลิปไม่อนุญาตให้เล่นนอก YouTube', 150: 'เจ้าของคลิปไม่อนุญาตให้เล่นนอก YouTube', 153: 'เจ้าของคลิปไม่อนุญาตให้เล่นนอก YouTube' };

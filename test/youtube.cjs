@@ -22,7 +22,7 @@ async function dev(browser, opts, name) {
   return p;
 }
 const sheet = () => JSON.parse(fs.readFileSync(OUT + '/st.json', 'utf8')).sheets;
-const titles = (p) => p.$$eval('.vrow', (r) => r.filter((x) => x.style.display !== 'none').map((x) => x.querySelector('.c-title').textContent));
+const titles = (p) => p.evaluate(() => (!document.getElementById('ytGrid').hidden ? [...document.querySelectorAll('.ytcard b')].map((x) => x.textContent) : [...document.querySelectorAll('.vrow')].filter((x) => x.style.display !== 'none').map((x) => x.querySelector('.c-title').textContent)));
 (async () => {
   const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
   const A = await dev(browser, { viewport: { width: 1366, height: 860 } }, 'คอม');
@@ -34,7 +34,9 @@ const titles = (p) => p.$$eval('.vrow', (r) => r.filter((x) => x.style.display !
   await A.click('[data-f="yt"]'); await A.fill('#ytQ', 'ลำเพลิน'); await A.press('#ytQ', 'Enter');
   await A.waitForFunction(() => /ผลค้นหา YouTube 3/.test(document.getElementById('libCount').textContent), null, { timeout: 10000 });
   console.log('search:', JSON.stringify(await titles(A)));
-  await A.click('.vrow[data-i="0"] .c-fav'); await A.waitForTimeout(1200);
+  assert.strictEqual(await A.$$eval('.ytcard img', (i) => i.filter((x) => /i\.ytimg\.com\/vi\/aaaaaaaaaa1/.test(x.src)).length), 1, 'cover image shown');
+  await A.screenshot({ path: OUT + '/yt-grid.png' });
+  await A.click('.ytcard .fav'); await A.waitForTimeout(1200);
   assert.ok((sheet().Favorites || []).some((r) => r[0] === 'yt:aaaaaaaaaa1'), 'youtube star in sheet');
   // 3) paste a link
   await A.fill('#ytQ', 'https://youtu.be/dQw4w9WgXcQ?si=x'); await A.click('#ytGo');
@@ -51,7 +53,9 @@ const titles = (p) => p.$$eval('.vrow', (r) => r.filter((x) => x.style.display !
   const st = await A.evaluate(() => ({ kind: window.__karaoke.engine.kind, t: window.__karaoke.engine.time, dur: window.__karaoke.engine.duration, key: window.__karaoke.engine.key, rate: window.__karaoke.engine.d.yt.rate }));
   console.log('playing yt:', JSON.stringify(st), 'paused after click:', paused);
   assert.ok(paused && st.key === 0 && st.rate === 1.25);
-  await A.screenshot({ path: OUT + '/yt-A.png' });
+  await A.click('#btnBig'); await A.waitForTimeout(400); await A.screenshot({ path: OUT + '/yt-A.png' });
+  console.log('big stage width:', await A.evaluate(() => document.getElementById('previewBox').getBoundingClientRect().width));
+  await A.click('#btnBig');
   // 5) copy device: sees the clip, can queue a YouTube clip, its star shows on the master
   const code = (await A.textContent('#roomChip')).match(/\d{5}/)[0];
   const B = await dev(browser, { ...devices['iPad (gen 7)'] }, 'ไอแพด');
@@ -80,7 +84,7 @@ const titles = (p) => p.$$eval('.vrow', (r) => r.filter((x) => x.style.display !
   console.log('lyrics sheet:', await B.evaluate(() => [document.getElementById('lyPick').innerText, [...document.querySelectorAll('#lyText p')].slice(0, 3).map((p) => p.textContent).join(' / ')]));
   await B.screenshot({ path: OUT + '/yt-lyrics.png' });
   await B.evaluate(() => (document.getElementById('lyricsModal').hidden = true));
-  await A.evaluate(() => window.__karaoke.act('next', {}));
+  await A.evaluate(() => { const K = window.__karaoke; K.act('clear', {}); K.act('add', { song: { id: 'yt:BLOCKEDxxxx', ytId: 'BLOCKEDxxxx', kind: 'yt', ext: 'yt', title: 'คลิปถูกปิด', artist: 'ช่อง' } }); K.act('add', { song: K.library.find((s) => s.kind === 'audio') }); K.act('next', {}); });
   // 6) clip ends -> blocked clip is skipped with a message -> MP3 plays
   await A.waitForFunction(() => window.__karaoke.engine.kind === 'audio' && window.__karaoke.current, null, { timeout: 30000 });
   const msgs = await A.evaluate(() => [...document.querySelectorAll('.toast')].map((x) => x.textContent).join(' | '));

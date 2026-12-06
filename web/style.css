@@ -530,3 +530,29 @@ body { grid-template-rows: 64px 1fr auto; }
 .ly-text { white-space: pre-line; font-size: 22px; line-height: 1.75; max-height: 60vh; overflow: auto; background: #070914; border-radius: 10px; padding: 14px 18px; }
 .ly-text p { margin: 0 0 4px; }
 .ly-text .gap { height: 14px; }
+
+/* bigger stage on PC + YouTube cards (v2.8.3) */
+@media (min-width: 900px) {
+  .layout { grid-template-columns: minmax(420px, 1fr) minmax(460px, 46vw); }
+  body.bigstage .layout { grid-template-columns: minmax(340px, 1fr) minmax(600px, 64vw); }
+  body.bigstage .layout .thead .c-artist, body.bigstage .layout .vrow .c-artist { display: none; }
+  body.bigstage .thead, body.bigstage .vrow { grid-template-columns: 90px 1fr 56px 60px 36px; }
+}
+@media (max-width: 899px) { .pc-only { display: none !important; } }
+body.bigstage #btnBig { background: #1f8bff; color: #fff; }
+.ytgrid { flex: 1; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; padding: 14px 16px; align-content: start; }
+.ytcard { background: #11152b; border: 1px solid #262c4e; border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
+.ytcard .th { position: relative; aspect-ratio: 16 / 9; background: #000; cursor: pointer; }
+.ytcard .th img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ytcard .th .play { position: absolute; inset: 0; display: grid; place-items: center; font-size: 42px; color: #fff; opacity: 0; transition: opacity .15s; background: rgba(0,0,0,.35); }
+.ytcard .th:hover .play { opacity: 1; }
+.ytcard .tx { padding: 8px 10px 4px; flex: 1; }
+.ytcard .tx b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; line-height: 1.35; }
+.ytcard .tx small { color: #8a92c4; display: block; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ytcard .bt { display: grid; grid-template-columns: 1fr 1fr 44px; gap: 6px; padding: 6px 10px 10px; }
+.ytcard .bt button { padding: 6px 0; font-size: 13px; }
+.ytcard .bt .fav.on { color: #ffd24a; }
+.ytempty { grid-column: 1 / -1; color: #8a92c4; text-align: center; padding: 40px 10px; }
+#queue li.qyt { grid-template-columns: 28px 64px 1fr auto; }
+#queue li .qth { width: 64px; height: 36px; object-fit: cover; border-radius: 4px; display: block; }
+.vlist[hidden], .thead[hidden], .ytgrid[hidden] { display: none !important; }
