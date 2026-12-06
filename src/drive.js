@@ -89,6 +89,19 @@ export class Backend {
     }
   }
 
+  /** the YouTube index (clips of chosen karaoke channels), cached on this device */
+  async ytIndex() {
+    const key = this.key ? this.key + '-yt' : 'yt';
+    const cached = await getLibCache(key);
+    try {
+      const j = await this.call('ytIndex', cached ? { since: cached.stamp } : {});
+      if (j.same && cached) return cached;
+      const idx = { stamp: j.stamp, rows: j.rows };
+      await setLibCache(idx, key);
+      return idx;
+    } catch (e) { if (cached) return cached; throw e; }
+  }
+
   /**
    * Update the song list: (1) Apps Script walks the folders, skipping folders whose file count + size are unchanged;
    * (2) this browser reads song details (EMK title/artist/key…) of new files with small partial downloads.

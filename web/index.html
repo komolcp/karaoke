@@ -43,6 +43,7 @@
       <input id="ytQ" placeholder="ค้นหาชื่อเพลงบน YouTube หรือวางลิงก์คลิป" autocomplete="off" data-lpignore="true">
       <button id="ytGo" class="primary">ค้นหา</button>
       <button id="ytFavBtn" title="คลิปที่กดดาวไว้">★ คลิปโปรด</button>
+      <button id="ytWeb" hidden title="ค้นบน YouTube จริง (นับโควตา ประมาณ 100 ครั้งต่อวัน)">🔎 ค้นบน YouTube</button>
     </div>
     <div class="plbar" id="plBar" hidden>
       <select id="plSel" aria-label="เลือก Playlist"></select>
@@ -174,6 +175,13 @@
         <p class="hint">ใช้บน PC ด้วย Chrome: เลือกโฟลเดอร์เพลงในเครื่องที่โครงสร้างเหมือนใน Drive โปรแกรมจะอ่านชื่อเพลง ศิลปิน คีย์ จากไฟล์ในเครื่องแทนการดาวน์โหลด (ไฟล์เพลงไม่ถูกอัปโหลด) ไฟล์ที่หาไม่เจอจะอ่านจาก Drive ตามปกติ</p>
       </section>
       <section>
+        <h3>สารบัญ YouTube (ค้นหาฟรี ไม่ใช้โควตา)</h3>
+        <p id="ytIdxInfo" class="hint">–</p>
+        <div id="ytChList" class="lib-list"></div>
+        <div class="lib-add yt-add"><input id="ytChUrl" placeholder="ลิงก์ช่อง YouTube เช่น https://www.youtube.com/@gmmkaraoke" autocomplete="off"><button id="ytChAdd">＋ เพิ่มช่อง</button><button id="ytIdxRun">🔄 อัปเดตสารบัญตอนนี้</button></div>
+        <p class="hint">ระบบดึงรายชื่อคลิปทั้งช่อง (ใช้โควตาน้อยมาก) จับคู่กับเพลง MIDI ในคลัง และอัปเดตคลิปใหม่ทุกคืนตี 3 เอง · แท็บ YouTube ค้นจากสารบัญก่อน ถ้าไม่เจอจึงค้นบน YouTube จริง · เพลง MIDI ที่มีคลิปคู่กันมีป้าย ▶</p>
+      </section>
+      <section>
         <h3>คลังเพลงเพิ่มเติม (บัญชี Google อื่น)</h3>
         <div id="libList" class="lib-list"></div>
         <div class="lib-add"><input id="libName" placeholder="ชื่อเรียก เช่น บัญชีโรงเรียน" autocomplete="off"><input id="libUrl" placeholder="URL ของ Apps Script ในบัญชีนั้น (…/exec)" autocomplete="off"><input id="libPin" placeholder="PIN" autocomplete="off"><button id="libAdd">＋ เพิ่มคลัง</button></div>
@@ -224,6 +232,7 @@
       <button class="primary wide" id="smQueue">+ เพิ่มเข้าคิว</button>
       <button class="wide" id="smNext">⚡ แทรกคิวด่วน (ร้องเป็นเพลงถัดไป)</button>
       <button class="wide" id="smPlay">▶ เล่นทันที</button>
+      <button class="wide yt" id="smYt" hidden>▶ ต่อคิวแบบ YouTube</button>
       <button class="wide" id="smPl">📂 เพิ่มลง Playlist</button>
       <button class="wide" id="smPlRemove" hidden>✕ ลบออกจาก Playlist นี้</button>
       <button class="wide" id="smFav">★ เพลงโปรด</button>

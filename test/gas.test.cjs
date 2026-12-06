@@ -173,5 +173,31 @@ const TMP = path.join(SRC_ROOT, '..', 'drive-inc');
   assert.strictEqual(JSON.parse(gas.doGet({ pin: '1234', a: 'ytInfo', v: 'dQw4w9WgXcQ' })).item.title, 'คลิปลิงก์ dQw4w9WgXcQ');
   assert.match(gas.doGet({ pin: '1234', a: 'ytInfo', v: 'BADBADBADBA' }), /เปิดคลิปนี้ไม่ได้/);
   console.log('favourites + youtube OK');
+  // YouTube index from the three channels (seeded automatically)
+  { const u0 = gas.stats.ytUnits || 0;
+    let st = JSON.parse(gas.doGet({ pin: '1234', a: 'ytIndexStep' })), n = 0;
+    while (!st.done && n++ < 20) st = JSON.parse(gas.doGet({ pin: '1234', a: 'ytIndexStep' }));
+    const ch = JSON.parse(gas.doGet({ pin: '1234', a: 'ytChannels' }));
+    console.log('index:', JSON.stringify({ total: ch.total, matched: ch.matched, channels: ch.channels.map((c) => c.title + ':' + c.count), units: (gas.stats.ytUnits || 0) - u0 }));
+    assert.strictEqual(ch.channels.length, 3); assert.strictEqual(ch.total, 119 + 10 + 3 + 3, '132 channel clips (one not embeddable) + 3 cached search results');
+    const idx = JSON.parse(gas.doGet({ pin: '1234', a: 'ytIndex' }));
+    const emkRow = gas.state().sheets.Songs.find((r) => r[3] === 'emk' && r[8] === 'ใจสั่งมาว่าฮักเจ้า');
+    const m = idx.rows.filter((r) => r[6]); console.log('matched clips:', m.map((r) => r[1] + ' -> ' + r[6]).join(' | '));
+    assert.ok(m.length >= 2 && m.some((r) => /^gmm/.test(r[0])) && m.some((r) => /^rsk/.test(r[0])), 'clips matched to MIDI songs');
+    assert.ok((gas.stats.ytUnits || 0) - u0 < 20, 'cheap: ' + ((gas.stats.ytUnits || 0) - u0) + ' units');
+    assert.ok(JSON.parse(gas.doGet({ pin: '1234', a: 'ytIndex', since: idx.stamp })).same);
+    // next run: nothing new, nothing to refresh
+    const st2 = JSON.parse(gas.doGet({ pin: '1234', a: 'ytIndexStep' })); assert.strictEqual(st2.added, 0);
+    // a removed clip is dropped when its details are older than 25 days
+    const sh = gas.state().sheets.YouTubeIndex; sh.forEach((r, i) => { if (i) r[9] = '2020-01-01T00:00:00Z'; });
+    const goneV = sh.find((r) => /^bbbbbbbbbb2/.test(r[0]))[0]; gas.stats.ytGone = [goneV];
+    let st3 = JSON.parse(gas.doGet({ pin: '1234', a: 'ytIndexStep' }));
+    console.log('refresh:', JSON.stringify({ refreshed: st3.refreshed, dropped: st3.dropped, total: st3.total }));
+    assert.strictEqual(st3.dropped, 1);
+    // add / remove a channel
+    assert.ok(JSON.parse(gas.doPost(JSON.stringify({ pin: '1234', a: 'ytChannelRemove', id: 'UCart0000000000000000000' }))).ok);
+    assert.strictEqual(JSON.parse(gas.doGet({ pin: '1234', a: 'ytChannels' })).total, 119 + 3 + 2);
+    assert.strictEqual(JSON.parse(gas.doPost(JSON.stringify({ pin: '1234', a: 'ytChannelAdd', url: 'https://www.youtube.com/@artfloor101' }))).title, 'Art Floor');
+  }
   console.log('ALL GAS TESTS PASSED');
 })().catch((e) => { console.error(e); process.exit(1); });

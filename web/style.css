@@ -593,3 +593,9 @@ body.bigstage #btnBig { background: #1f8bff; color: #fff; }
 }
 body.bigstage .ytitem { grid-template-columns: minmax(140px, 46%) 1fr; }
 body.bigstage .ytitem .desc { display: none; }
+
+/* YouTube index (v2.10) */
+.vrow .ytb { color: #ff4e45; font-size: 11px; margin-left: 4px; }
+.yt-add { grid-template-columns: 1fr auto auto; }
+#smYt { color: #ff6b6b; }
+.ytsrc { font-size: 11px; color: #8a92c4; border: 1px solid #2c3360; border-radius: 10px; padding: 1px 7px; margin-left: 6px; }

@@ -8,7 +8,7 @@ const PIN = '1234';            // รหัสผ่านที่ต้อง�
 const MUSIC_FOLDER = 'Karaoke'; // ชื่อโฟลเดอร์เพลงใน My Drive หรือ ID ของโฟลเดอร์ · หลายโฟลเดอร์คั่นด้วยจุลภาค เช่น 'Karaoke, เพลงที่แชร์มา' (ใช้โฟลเดอร์ที่คนอื่นแชร์ให้ได้)
 
 /* ============================================================ */
-const VERSION = '1.9';
+const VERSION = '2.0';
 const SHEET_NAME = 'Songs';
 const HEAD = ['id', 'file', 'folder', 'ext', 'kind', 'size', 'modified', 'code', 'title', 'artist', 'key', 'lyrId', 'curId', 'lrcId', 'status', 'parentId'];
 const FOLDER_SHEET = '_Folders';
@@ -40,6 +40,9 @@ function doGet(e) {
     else if (a === 'favs') out = getFavs_();
     else if (a === 'ytSearch') out = ytSearch_(String(p.q || ''));
     else if (a === 'ytInfo') out = ytInfo_(String(p.v || ''));
+    else if (a === 'ytChannels') out = ytChannels_();
+    else if (a === 'ytIndex') out = ytIndexList_(p.since);
+    else if (a === 'ytIndexStep') out = ytIndexStep_(22 * 1000);
     else if (a === 'playlists') out = getPlaylists_();
     else throw new Error('ไม่รู้จักคำสั่ง ' + a);
   } catch (err) {
@@ -62,6 +65,8 @@ function doPost(e) {
       else if (b.a === 'plDelete') out = deletePlaylist_(String(b.name || ''));
       else if (b.a === 'plRename') out = renamePlaylist_(String(b.from || ''), String(b.to || '').trim());
       else if (b.a === 'meta') out = saveMeta_(b.items || []);
+      else if (b.a === 'ytChannelAdd') out = ytChannelAdd_(String(b.url || ''));
+      else if (b.a === 'ytChannelRemove') out = ytChannelRemove_(String(b.id || ''));
       else if (b.a === 'favSet') out = setFavs_(b.items || [], String(b.by || ''));
       else if (b.a === 'importSheet') out = importSheet_(String(b.src || ''));
       else if (b.a === 'chordSet') out = setChords_(String(b.id || ''), String(b.chords || ''), String(b.title || ''), String(b.by || ''));
@@ -258,8 +263,205 @@ function ytSearch_(q) {
     published: x.snippet.publishedAt || '', desc: unesc_(x.snippet.description || '').slice(0, 300),
   }));
   addVideoDetails_(items);
+  try { ytIndexAddSearch_(items); } catch (e) { } // next time the same song is found in the index, free
   return { items: items, left: Math.max(0, 95 - used - 1) };
 }
+/* ---------------- YouTube index: every clip of chosen karaoke channels, matched to MIDI songs ----------------
+ * Listing a channel's uploads costs 1 quota unit per 50 clips (a search costs 100), so whole channels fit in a day.
+ * Stored details are refreshed within 30 days (YouTube API policy); removed / no-longer-embeddable clips are dropped. */
+const DEFAULT_YT_CHANNELS = ['@gmmkaraoke', '@artfloor101', '@rskaraoke8145'];
+const YTI_SHEET = 'YouTubeIndex', YTI_HEAD = ['v', 'title', 'channel', 'channelId', 'dur', 'views', 'published', 'songId', 'match', 'updated', 'src'];
+const YTC_SHEET = 'YouTubeChannels', YTC_HEAD = ['handle', 'channelId', 'title', 'uploads', 'count', 'synced', 'pageToken', 'newestV', 'status'];
+const YI = {}; YTI_HEAD.forEach((h, i) => (YI[h] = i));
+const YC = {}; YTC_HEAD.forEach((h, i) => (YC[h] = i));
+function ytSheet_(name, head) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(name);
+  if (!sh) { sh = ss.insertSheet(name); sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold'); sh.getRange('A:A').setNumberFormat('@'); sh.getRange('F:J').setNumberFormat('@'); } // ids and dates stay text
+  return sh;
+}
+function ytQuota_(units) {
+  const props = PropertiesService.getScriptProperties(), key = 'ytq:' + new Date().toISOString().slice(0, 10);
+  const used = Number(props.getProperty(key) || 0) + units; props.setProperty(key, String(used)); return used;
+}
+function ytNeedService_() { if (typeof YouTube === 'undefined') throw new Error('ยังไม่ได้เปิดบริการ YouTube ใน Apps Script (Services → + → YouTube Data API v3)'); }
+function ytResolveChannel_(url) {
+  ytNeedService_();
+  const s = String(url).trim();
+  const id = (s.match(/(UC[\w-]{22})/) || [])[1];
+  const handle = id ? '' : ((s.match(/@([\w.\-]+)/) || [])[1] || (/^[\w.\-]+$/.test(s) ? s : ''));
+  if (!id && !handle) throw new Error('ลิงก์ช่องไม่ถูกต้อง (ตัวอย่าง https://www.youtube.com/@gmmkaraoke)');
+  const r = YouTube.Channels.list('snippet,contentDetails,statistics', id ? { id: id } : { forHandle: '@' + handle });
+  ytQuota_(1);
+  const c = (r.items || [])[0];
+  if (!c) throw new Error('ไม่พบช่อง ' + s);
+  return { handle: handle ? '@' + handle : id, channelId: c.id, title: c.snippet.title, uploads: c.contentDetails.relatedPlaylists.uploads, total: Number(c.statistics && c.statistics.videoCount || 0) };
+}
+function ytChannelRows_() {
+  const sh = ytSheet_(YTC_SHEET, YTC_HEAD);
+  let rows = readAll_(sh, YTC_HEAD.length).filter((r) => r[0]);
+  if (!rows.length && !PropertiesService.getScriptProperties().getProperty('ytcSeeded')) {
+    PropertiesService.getScriptProperties().setProperty('ytcSeeded', '1');
+    for (const h of DEFAULT_YT_CHANNELS) { try { const c = ytResolveChannel_(h); rows.push([c.handle, c.channelId, c.title, c.uploads, 0, '', '', '', 'new']); } catch (e) { } }
+    if (rows.length) sh.getRange(2, 1, rows.length, YTC_HEAD.length).setValues(rows);
+    ytEnsureTrigger_();
+  }
+  return { sh, rows };
+}
+function ytChannels_() {
+  const { rows } = ytChannelRows_();
+  const idx = readAll_(ytSheet_(YTI_SHEET, YTI_HEAD), YTI_HEAD.length);
+  const per = {}; let matched = 0;
+  for (const r of idx) { per[r[YI.channelId]] = (per[r[YI.channelId]] || 0) + 1; if (r[YI.songId]) matched++; }
+  return { channels: rows.map((r) => ({ handle: r[YC.handle], id: r[YC.channelId], title: r[YC.title], count: per[r[YC.channelId]] || 0, synced: String(r[YC.synced] || ''), status: r[YC.status] })),
+    total: idx.length, matched, quota: Number(PropertiesService.getScriptProperties().getProperty('ytq:' + new Date().toISOString().slice(0, 10)) || 0) };
+}
+function ytChannelAdd_(url) {
+  const c = ytResolveChannel_(url);
+  const { sh, rows } = ytChannelRows_();
+  if (rows.some((r) => r[YC.channelId] === c.channelId)) return { ok: true, title: c.title, exists: true };
+  sh.getRange(rows.length + 2, 1, 1, YTC_HEAD.length).setValues([[c.handle, c.channelId, c.title, c.uploads, 0, '', '', '', 'new']]);
+  ytEnsureTrigger_();
+  return { ok: true, title: c.title, videos: c.total };
+}
+function ytChannelRemove_(id) {
+  const { sh, rows } = ytChannelRows_();
+  const keep = rows.filter((r) => r[YC.channelId] !== id);
+  if (keep.length) sh.getRange(2, 1, keep.length, YTC_HEAD.length).setValues(keep);
+  if (rows.length > keep.length) sh.getRange(2 + keep.length, 1, rows.length - keep.length, YTC_HEAD.length).clearContent();
+  const ish = ytSheet_(YTI_SHEET, YTI_HEAD), idx = readAll_(ish, YTI_HEAD.length);
+  const k2 = idx.filter((r) => r[YI.channelId] !== id || r[YI.src] === 'search');
+  if (k2.length) ish.getRange(2, 1, k2.length, YTI_HEAD.length).setValues(k2);
+  if (idx.length > k2.length) ish.getRange(2 + k2.length, 1, idx.length - k2.length, YTI_HEAD.length).clearContent();
+  ytBump_();
+  return { ok: true };
+}
+function ytEnsureTrigger_() {
+  try {
+    if (!ScriptApp.getProjectTriggers().some((t) => t.getHandlerFunction() === 'ytIndexNightly')) ScriptApp.newTrigger('ytIndexNightly').timeBased().everyDays(1).atHour(3).create();
+  } catch (e) { }
+}
+function ytBump_() { PropertiesService.getScriptProperties().setProperty('ytiStamp', String(Date.now())); }
+/** every night: new clips of each channel + refresh old details (runs by itself) */
+function ytIndexNightly() { let r; for (let k = 0; k < 12; k++) { r = ytIndexStep_(25 * 1000, true); if (r.done) break; } Logger.log(JSON.stringify(r)); }
+/** กด Run เพื่อสร้าง/อัปเดตสารบัญ YouTube ทันที (ทำซ้ำได้ ทำต่อจากเดิม) */
+function buildYouTubeIndex() { ytIndexNightly(); }
+
+/* matching a clip title to a MIDI song: split the title into parts, look each part up among song titles, prefer the same artist */
+const YT_NOISE = /คาราโอเกะ|karaoke|official|music\s*video|\bmv\b|lyrics?|lyric\s*video|เนื้อเพลง|คอร์ด|cover|version|\bver\b|\bhd\b|\b4k\b|\bmidi\b|instrumental|backing\s*track|minus\s*one|ไม่มีเสียงร้อง|มีเสียงร้อง|ซาวด์ดนตรี|ดนตรี|\bkey\b|คีย์[a-g#b]*|เสียงผู้(?:ชาย|หญิง)|ชาย|หญิง/gi;
+function ytNorm_(t) { return String(t || '').toLowerCase().replace(YT_NOISE, ' ').replace(/[^\p{L}\p{M}\p{N}]+/gu, ''); }
+function ytSongMaps_() {
+  const rows = readAll_(sheet_(), HEAD.length);
+  const byTitle = {};
+  for (const r of rows) {
+    if (r[C.kind] !== 'midi' || !r[C.id] || r[C.status] === 'deleted' || r[C.status] === 'aux') continue;
+    const n = ytNorm_(r[C.title]); if (n.length < 2) continue;
+    (byTitle[n] = byTitle[n] || []).push({ id: String(r[C.id]), a: ytNorm_(r[C.artist]), emk: r[C.ext] === 'emk' });
+  }
+  return byTitle;
+}
+function ytMatch_(title, channel, maps) {
+  const full = ytNorm_(title + ' ' + channel);
+  const parts = String(title).split(/[\-–—|:/｜「」『』"“”‘’()\[\]【】]+|\s+feat\.?\s+|\s+ft\.?\s+|\s+x\s+/i).map(ytNorm_).filter((x) => x.length >= 2);
+  parts.push(ytNorm_(title));
+  let best = null;
+  for (const p of parts) {
+    const c = maps[p]; if (!c) continue;
+    for (const s of c) {
+      const score = (s.a && s.a.length >= 2 && full.includes(s.a) ? 2 : 1) + (s.emk ? 0.1 : 0) + p.length / 1000;
+      if (!best || score > best.score) best = { id: s.id, score };
+    }
+  }
+  return best && best.score >= 1 ? best : null;
+}
+function ytRowFromVideo_(x, src, maps) {
+  const m = String(x.contentDetails && x.contentDetails.duration || '').match(/P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+  const dur = m ? (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0) : 0;
+  const title = unesc_(x.snippet.title), ch = unesc_(x.snippet.channelTitle);
+  const hit = maps ? ytMatch_(title, ch, maps) : null;
+  return [x.id, title, ch, x.snippet.channelId || '', dur, Number(x.statistics && x.statistics.viewCount || 0), x.snippet.publishedAt || '', hit ? hit.id : '', hit ? Math.round(hit.score) : 0, new Date().toISOString(), src];
+}
+function ytVideos_(ids) {
+  const r = YouTube.Videos.list('contentDetails,statistics,status,snippet', { id: ids.join(','), maxResults: 50 });
+  ytQuota_(1);
+  return (r.items || []).filter((x) => !x.status || (x.status.embeddable !== false && x.status.privacyStatus !== 'private'));
+}
+function ytIndexStep_(budgetMs, refreshToo) {
+  ytNeedService_();
+  const t0 = Date.now();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return { busy: true, done: false };
+  try {
+    const { sh: csh, rows: chans } = ytChannelRows_();
+    const ish = ytSheet_(YTI_SHEET, YTI_HEAD);
+    let idx = readAll_(ish, YTI_HEAD.length);
+    const have = {}; idx.forEach((r, i) => (have[r[YI.v]] = i));
+    let maps = null; const getMaps = () => maps || (maps = ytSongMaps_());
+    const added = [];
+    let busyLeft = false;
+    for (const c of chans) {
+      if (Date.now() - t0 > budgetMs) { busyLeft = true; break; }
+      const fresh = c[YC.status] === 'done' && c[YC.synced] && Date.now() - Date.parse(c[YC.synced]) < 20 * 3600 * 1000;
+      if (fresh) continue;
+      const initial = c[YC.status] !== 'done';
+      let token = initial ? String(c[YC.pageToken] || '') : '';
+      let stop = false;
+      while (!stop && Date.now() - t0 < budgetMs) {
+        const pl = YouTube.PlaylistItems.list('contentDetails', { playlistId: c[YC.uploads], maxResults: 50, pageToken: token || undefined });
+        ytQuota_(1);
+        const ids = (pl.items || []).map((x) => x.contentDetails.videoId).filter(Boolean);
+        const newIds = ids.filter((v) => have[v] === undefined);
+        if (!initial && newIds.length < ids.length) stop = true; // reached clips we already have
+        if (newIds.length) for (const x of ytVideos_(newIds)) { const row = ytRowFromVideo_(x, 'ch', getMaps()); have[row[0]] = idx.length + added.length; added.push(row); }
+        token = pl.nextPageToken || '';
+        if (!token) { stop = true; c[YC.status] = 'done'; c[YC.synced] = new Date().toISOString(); c[YC.pageToken] = ''; }
+        else if (initial) c[YC.pageToken] = token;
+        if (stop && !initial) c[YC.synced] = new Date().toISOString();
+      }
+      if (!stop) busyLeft = true;
+    }
+    if (added.length) { ish.getRange(idx.length + 2, 1, added.length, YTI_HEAD.length).setValues(added); idx = idx.concat(added); }
+    // refresh details older than 25 days; drop clips that were removed or can no longer be embedded
+    let refreshed = 0, dropped = 0;
+    if (refreshToo || !busyLeft) {
+      const old = []; idx.forEach((r, i) => { if (!r[YI.updated] || Date.now() - Date.parse(r[YI.updated]) > 25 * 86400000) old.push(i); });
+      const gone = {};
+      for (let k = 0; k < old.length && Date.now() - t0 < budgetMs; k += 50) {
+        const part = old.slice(k, k + 50), vids = ytVideos_(part.map((i) => idx[i][YI.v]));
+        const by = {}; vids.forEach((x) => (by[x.id] = x));
+        for (const i of part) { const x = by[idx[i][YI.v]]; if (!x) { gone[i] = 1; dropped++; continue; } const nr = ytRowFromVideo_(x, idx[i][YI.src], getMaps()); if (idx[i][YI.songId] && !nr[YI.songId]) { nr[YI.songId] = idx[i][YI.songId]; nr[YI.match] = idx[i][YI.match]; } idx[i] = nr; refreshed++; }
+      }
+      if (refreshed || dropped) {
+        const n0 = idx.length; idx = idx.filter((r, i) => !gone[i]);
+        ish.getRange(2, 1, idx.length, YTI_HEAD.length).setValues(idx);
+        if (n0 > idx.length) ish.getRange(2 + idx.length, 1, n0 - idx.length, YTI_HEAD.length).clearContent();
+      }
+    }
+    csh.getRange(2, 1, chans.length, YTC_HEAD.length).setValues(chans);
+    if (added.length || refreshed || dropped) ytBump_();
+    const matched = idx.filter((r) => r[YI.songId]).length;
+    return { done: !busyLeft, added: added.length, refreshed, dropped, total: idx.length, matched, channels: chans.map((c) => ({ title: c[YC.title], status: c[YC.status] })) };
+  } finally { lock.releaseLock(); }
+}
+function ytIndexAddSearch_(items) {
+  if (!items.length) return;
+  const ish = ytSheet_(YTI_SHEET, YTI_HEAD), idx = readAll_(ish, YTI_HEAD.length);
+  const have = {}; idx.forEach((r) => (have[r[YI.v]] = 1));
+  const maps = ytSongMaps_(), rows = [];
+  for (const it of items) {
+    if (have[it.v]) continue;
+    const hit = ytMatch_(it.title, it.channel, maps);
+    rows.push([it.v, it.title, it.channel, '', it.dur || 0, it.views || 0, it.published || '', hit ? hit.id : '', hit ? Math.round(hit.score) : 0, new Date().toISOString(), 'search']);
+  }
+  if (rows.length) { ish.getRange(idx.length + 2, 1, rows.length, YTI_HEAD.length).setValues(rows); ytBump_(); }
+}
+function ytIndexList_(since) {
+  const stamp = PropertiesService.getScriptProperties().getProperty('ytiStamp') || '0';
+  if (since && since === stamp) return { same: true, stamp };
+  const idx = readAll_(ytSheet_(YTI_SHEET, YTI_HEAD), YTI_HEAD.length);
+  return { stamp, cols: ['v', 'title', 'channel', 'dur', 'views', 'published', 'songId'], rows: idx.filter((r) => r[0]).map((r) => [String(r[YI.v]), String(r[YI.title]), String(r[YI.channel]), Number(r[YI.dur]) || 0, Number(r[YI.views]) || 0, String(r[YI.published] instanceof Date ? r[YI.published].toISOString() : r[YI.published]), String(r[YI.songId] || '')]) };
+}
+
 /** กด Run ฟังก์ชันนี้ใน Apps Script 1 ครั้ง เพื่อให้สิทธิ์อ่าน YouTube และทดสอบการค้นหา */
 function testYouTube() {
   const r = YouTube.Search.list('snippet', { q: 'คาราโอเกะ', type: 'video', maxResults: 3, videoEmbeddable: 'true' });

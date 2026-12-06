@@ -110,8 +110,25 @@ function makeGas(codePath, driveIn, statePath) {
       stats.listCalls++;
       return JSON.parse(r.body.toString());
     } } },
-    YouTube: { Videos: { list: (part, o) => ({ items: o.id.split(',').map((v, i) => ({ id: v, contentDetails: { duration: 'PT4M' + (10 + i) + 'S' }, statistics: { viewCount: String(123456 * (i + 1)) }, snippet: { publishedAt: '2024-03-01T00:00:00Z', description: 'คำอธิบายคลิป ' + v, channelTitle: 'ช่อง' } })) }) }, Search: { list: (part, o) => { stats.ytSearch = (stats.ytSearch || 0) + 1; return { items: ['aaaaaaaaaa1', 'bbbbbbbbbb2', 'cccccccccc3'].map((v, i) => ({ id: { videoId: v }, snippet: { title: `${o.q} คาราโอเกะ &amp; ${i + 1}`, channelTitle: 'ช่อง' + (i + 1), publishedAt: '2023-0' + (i + 1) + '-15T00:00:00Z', description: 'คำอธิบาย ' + (i + 1), thumbnails: { medium: { url: '' } } } })) }; } } },
-    ScriptApp: { getOAuthToken: () => 'tok-123', newTrigger: () => chain, getProjectTriggers: () => [], deleteTrigger() { } },
+    YouTube: (() => {
+      // fake channels: gmm (120 clips, #5 cannot be embedded), art (10), rs (3)
+      const CH = { gmmkaraoke: ['UCgmm0000000000000000000', 'GMM Karaoke', 120], artfloor101: ['UCart0000000000000000000', 'Art Floor', 10], rskaraoke8145: ['UCrs00000000000000000000', 'RS Karaoke', 3] };
+      const vid = (key, i) => (key.slice(0, 3) + String(i).padStart(8, '0')).slice(0, 11);
+      const clip = {};
+      for (const [key, [cid, name, n]] of Object.entries(CH)) for (let i = 0; i < n; i++) {
+        const v = vid(key, i);
+        const title = key === 'gmmkaraoke' && i === 0 ? 'ใจสั่งมาว่าฮักเจ้า - เบียร์ พร้อมพงษ์ [Karaoke]' : key === 'rskaraoke8145' && i === 1 ? 'คาราโอเกะ | ใจสั่งมาว่าฮักเจ้า : เบียร์ พร้อมพงษ์ (คีย์ผู้หญิง)' : `เพลงทดสอบ ${key} ${i} - ศิลปิน ${i} คาราโอเกะ`;
+        clip[v] = { id: v, snippet: { title, channelTitle: name, channelId: cid, publishedAt: '2022-05-0' + ((i % 9) + 1) + 'T00:00:00Z', description: 'd' }, contentDetails: { duration: 'PT3M' + (i % 60) + 'S' }, statistics: { viewCount: String(1000 * (i + 1)) }, status: { embeddable: !(key === 'gmmkaraoke' && i === 5), privacyStatus: 'public' } };
+      }
+      const order = {}; for (const [key, [cid, , n]] of Object.entries(CH)) order['UU' + cid.slice(2)] = Array.from({ length: n }, (_, i) => vid(key, n - 1 - i)); // newest first
+      return {
+        Channels: { list: (part, o) => { const k = String(o.forHandle || '').replace('@', ''); const e = CH[k] || Object.values(CH).find((x) => x[0] === o.id); stats.ytUnits = (stats.ytUnits || 0) + 1; return { items: e ? [{ id: e[0], snippet: { title: e[1] }, contentDetails: { relatedPlaylists: { uploads: 'UU' + e[0].slice(2) } }, statistics: { videoCount: String(e[2]) } }] : [] }; } },
+        PlaylistItems: { list: (part, o) => { const all = order[o.playlistId] || []; const start = +(o.pageToken || 0); const page = all.slice(start, start + (o.maxResults || 50)); stats.ytUnits = (stats.ytUnits || 0) + 1; return { items: page.map((v) => ({ contentDetails: { videoId: v } })), nextPageToken: start + page.length < all.length ? String(start + page.length) : undefined }; } },
+        Videos: { list: (part, o) => { stats.ytUnits = (stats.ytUnits || 0) + 1; return { items: o.id.split(',').map((v, i) => clip[v] || (stats.ytGone && stats.ytGone.includes(v) ? null : { id: v, contentDetails: { duration: 'PT4M' + (10 + i) + 'S' }, statistics: { viewCount: String(123456 * (i + 1)) }, snippet: { publishedAt: '2024-03-01T00:00:00Z', description: 'คำอธิบายคลิป ' + v, channelTitle: 'ช่อง' } })).filter(Boolean) }; } },
+        Search: { list: (part, o) => { stats.ytSearch = (stats.ytSearch || 0) + 1; stats.ytUnits = (stats.ytUnits || 0) + 100; return { items: ['aaaaaaaaaa1', 'bbbbbbbbbb2', 'cccccccccc3'].map((v, i) => ({ id: { videoId: v }, snippet: { title: `${o.q} คาราโอเกะ &amp; ${i + 1}`, channelTitle: 'ช่อง' + (i + 1), publishedAt: '2023-0' + (i + 1) + '-15T00:00:00Z', description: 'คำอธิบาย ' + (i + 1), thumbnails: { medium: { url: '' } } } })) }; } },
+      };
+    })(),
+    ScriptApp: { getOAuthToken: () => 'tok-123', newTrigger: (fn) => { stats.triggers = (stats.triggers || []).concat(fn); return chain; }, getProjectTriggers: () => [], deleteTrigger() { } },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => state.props[k] ?? null, setProperty: (k, v) => { state.props[k] = String(v); } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() { } }) },
     ContentService: { createTextOutput: (s) => ({ setMimeType() { return this; }, getContent: () => s }), MimeType: { JSON: 'json' } },

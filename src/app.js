@@ -11,7 +11,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '2.9.1';
+const APP_VERSION = '2.10.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -105,6 +105,35 @@ async function addLib() {
   } catch (e) { toast('เชื่อมต่อคลังนี้ไม่ได้: ' + e.message, { err: true, ms: 7000 }); }
   finally { btn.disabled = false; }
 }
+async function renderYtChannels() {
+  if (!be) return;
+  let j;
+  try { j = await be.call('ytChannels'); }
+  catch (e) { $('ytIdxInfo').textContent = /ไม่รู้จักคำสั่ง/.test(e.message) ? 'ต้องอัปเดต Apps Script เป็นเวอร์ชัน 2.0' : e.message; return; }
+  $('ytIdxInfo').textContent = `สารบัญมี ${j.total.toLocaleString()} คลิป · จับคู่กับเพลง MIDI แล้ว ${j.matched.toLocaleString()} คลิป · ใช้โควตาวันนี้ ${j.quota} หน่วย (ค้นหา 1 ครั้ง = 100)`;
+  const box = $('ytChList'); box.innerHTML = '';
+  for (const c of j.channels) {
+    const row = document.createElement('div'); row.className = 'lib-row';
+    row.innerHTML = '<label><b></b></label><small></small><button class="danger">ลบ</button>';
+    row.querySelector('b').textContent = c.title + ' (' + c.handle + ')';
+    row.querySelector('small').textContent = `${c.count.toLocaleString()} คลิป` + (c.status !== 'done' ? ' · กำลังดึง…' : '');
+    row.querySelector('button').onclick = async () => { if (await ask('ลบช่องนี้ออกจากสารบัญ?', c.title, { ok: 'ลบ', danger: true })) { await be.post('ytChannelRemove', { id: c.id }); renderYtChannels(); loadYtIndex(true); } };
+    box.append(row);
+  }
+}
+async function ytIndexRun() {
+  const btn = $('ytIdxRun'); btn.disabled = true;
+  try {
+    for (let k = 0; k < 60; k++) {
+      const r = await be.call('ytIndexStep');
+      $('ytIdxInfo').textContent = `กำลังอัปเดตสารบัญ… ${r.total != null ? r.total.toLocaleString() + ' คลิป · จับคู่ ' + r.matched.toLocaleString() : ''}`;
+      if (r.done) break;
+      if (r.busy) await new Promise((res) => setTimeout(res, 3000));
+    }
+    await loadYtIndex(true); renderYtChannels(); toast('อัปเดตสารบัญ YouTube แล้ว');
+  } catch (e) { toast(/ไม่รู้จักคำสั่ง/.test(e.message) ? 'ต้องอัปเดต Apps Script เป็นเวอร์ชัน 2.0' : 'อัปเดตสารบัญไม่สำเร็จ: ' + e.message, { err: true, ms: 9000 }); }
+  finally { btn.disabled = false; }
+}
 async function importOldSheet() {
   const src = await ask('นำเข้าจากชีตเดิม', 'วางลิงก์ชีต Karaoke Songs เดิม (หรือเว้นว่าง ถ้าคัดลอกแท็บของชีตเดิมมาไว้ในชีตปัจจุบัน แล้วตั้งชื่อแท็บว่า "นำเข้า") ระบบจะดึงชื่อเพลง ศิลปิน คีย์ ที่เคยอ่านไว้มาใส่ ไม่ต้องอ่านไฟล์ใหม่', { input: '', ok: 'นำเข้า' });
   if (src === null || src === false || src === undefined) return;
@@ -139,7 +168,7 @@ async function loadLibrary(quiet) {
     }
     library = sortLibrary(all.map(indexSong));
     renderLibSel();
-    loadFavs();
+    loadFavs(); loadYtIndex();
     if (!quiet) $('scanStatus').innerHTML = '';
     if (lib.offline) { $('scanStatus').innerHTML = '<span class="offline">ออฟไลน์ – ใช้รายชื่อเพลงที่เก็บไว้</span>'; }
     if (!library.length && lib.stamp === '0') rescan(); // first time: scan automatically
@@ -518,7 +547,7 @@ function applyFilter() {
   $('libCount').textContent = `${view.length.toLocaleString()} เพลง` + (view.length !== library.length ? ` จาก ${library.length.toLocaleString()}` : '');
   $('emptyLib').hidden = library.length > 0;
   if (filter === 'yt') renderYtGrid();
-  if (filter === 'yt') $('libCount').textContent = ytMode === 'search' ? `ผลค้นหา YouTube ${view.length} คลิป` : (view.length ? `คลิปโปรด ${view.length} คลิป` : 'ค้นหาชื่อเพลง หรือวางลิงก์ YouTube แล้วกด ค้นหา');
+  if (filter === 'yt') $('libCount').textContent = ytMode === 'search' ? (ytSource === 'index' ? `พบในสารบัญ ${view.length} คลิป (ไม่ใช้โควตา) – ไม่ใช่ที่ต้องการ กด 🔎 ค้นบน YouTube` : `ผลค้นหา YouTube ${view.length} คลิป`) : (view.length ? `คลิปโปรด ${view.length} คลิป` : 'ค้นหาชื่อเพลง หรือวางลิงก์ YouTube แล้วกด ค้นหา');
   if (filter === 'pl' && library.length && !view.length && !toks.length) $('libCount').textContent = curPl() ? 'Playlist นี้ยังไม่มีเพลง – เปิดเมนูของเพลงแล้วกด "เพิ่มลง Playlist"' : 'ยังไม่มี Playlist – กด ＋ สร้าง';
   renderList();
 }
@@ -542,6 +571,8 @@ function renderList() {
     const c = r.children;
     c[0].textContent = s.code || ''; c[1].textContent = s.title || ''; c[2].textContent = s.artist || ''; c[3].textContent = s.key || '';
     c[4].firstChild.textContent = (s.ext || '').toUpperCase(); c[4].firstChild.className = 't-' + s.kind;
+    const hasYt = s.kind === 'midi' && ytBySong.has(s.id);
+    if (hasYt !== !!c[4].children[1]) { if (hasYt) { const y = document.createElement('span'); y.className = 'ytb'; y.textContent = '▶'; y.title = 'มีคลิปคาราโอเกะบน YouTube'; c[4].append(y); } else c[4].children[1].remove(); }
     c[5].classList.toggle('on', favs.has(s.id));
     r.classList.toggle('sel', idx === sel && !coarse);
     r.classList.toggle('playing', !!current && current.id === s.id);
@@ -592,8 +623,26 @@ async function loadFavs(force) {
 function favYtSongs() { return [...favItems.values()].filter((x) => favs.has(x.id)).map((x) => { let e = {}; try { e = JSON.parse(x.extra || '{}'); } catch { } return indexSong(ytSong({ v: e.v || x.id.slice(3), title: x.title, channel: x.artist, thumb: e.thumb, dur: e.dur, views: e.views, published: e.published })); }); }
 
 /* ---------------- YouTube tab ---------------- */
-let ytResults = [], ytMode = 'fav';
-async function ytGo() {
+let ytResults = [], ytMode = 'fav', ytQuery = '';
+/* YouTube index: clips of the chosen karaoke channels (+ earlier search results), searched here for free */
+let ytIdx = [], ytBySong = new Map(), ytIdxAt = 0;
+async function loadYtIndex(force) {
+  if (!be || (!force && Date.now() - ytIdxAt < 60000)) return;
+  ytIdxAt = Date.now();
+  let j; try { j = await be.ytIndex(); } catch { return; } // older Apps Script: no index
+  ytIdx = j.rows.map((r) => indexSong(ytSong({ v: r[0], title: r[1], channel: r[2], dur: r[3], views: r[4], published: r[5] })));
+  ytBySong = new Map();
+  j.rows.forEach((r, i) => { if (r[6]) { const a = ytBySong.get(r[6]) || []; a.push(ytIdx[i]); ytBySong.set(r[6], a); } });
+  for (const a of ytBySong.values()) a.sort((x, y) => (y.views || 0) - (x.views || 0));
+  renderList();
+}
+function searchYtIndex(text) {
+  const toks = norm(text).split(' ').filter(Boolean);
+  if (!toks.length) return [];
+  return ytIdx.filter((s) => toks.every((t) => s._q.includes(t))).sort((a, b) => (b.views || 0) - (a.views || 0)).slice(0, 200);
+}
+let ytSource = '';
+async function ytGo(opts = {}) {
   const text = $('ytQ').value.trim();
   if (!text) { ytMode = 'fav'; applyFilter(); return; }
   if (!be) return;
@@ -603,11 +652,14 @@ async function ytGo() {
       const v = parseYouTube(text); if (!v) throw new Error('ลิงก์ YouTube ไม่ถูกต้อง');
       const j = await be.call('ytInfo', { v });
       ytResults = [indexSong(ytSong(j.item))];
+    } else if (!opts.web && ytIdx.length && (ytResults = searchYtIndex(text)).length) {
+      ytMode = 'search'; ytQuery = text; $('ytWeb').hidden = false; ytSource = 'index'; applyFilter(); return;
     } else {
-      $('libCount').textContent = 'กำลังค้นหาบน YouTube…';
+      $('libCount').textContent = 'กำลังค้นหาบน YouTube…'; ytSource = 'web'; $('ytWeb').hidden = true;
       const q = /คาราโอเกะ|karaoke/i.test(text) ? text : text + ' คาราโอเกะ';
       const j = await be.call('ytSearch', { q });
       ytResults = j.items.map((x) => indexSong(ytSong(x)));
+      loadYtIndex(true); // the results were added to the index
       if (j.left != null && j.left < 15) toast(`ค้นหา YouTube ได้อีก ${j.left} ครั้งวันนี้`, { ms: 4000 });
     }
     ytMode = 'search'; applyFilter();
@@ -686,6 +738,8 @@ function openSongMenu(s) {
   $('smSub').textContent = [s.artist, s.code && 'รหัส ' + s.code, s.key && 'คีย์ ' + s.key, KIND_LABEL[s.kind]].filter(Boolean).join(' • ');
   $('smFav').textContent = favs.has(s.id) ? '☆ เอาออกจากเพลงโปรด' : '★ เพิ่มเป็นเพลงโปรด';
   $('smPlRemove').hidden = !(filter === 'pl' && curPl());
+  const yts = s.kind === 'midi' ? ytBySong.get(s.id) : null;
+  $('smYt').hidden = !yts; if (yts) $('smYt').textContent = `▶ ต่อคิวแบบ YouTube (${yts[0].artist})`;
   $('songMenu').hidden = false;
 }
 
@@ -1353,7 +1407,7 @@ async function openSettings() {
   $('selTheme').value = settings.theme; $('chkAutoNext').checked = settings.autoNext; $('chkMonitor').checked = settings.monitorMic;
   renderSfSelect();
   $('appVer').textContent = APP_VERSION;
-  renderLibs();
+  renderLibs(); renderYtChannels();
   const st = await storageInfo();
   $('cacheInfo').textContent = st ? `ใช้ไปแล้ว ${fmtMB(st.used)}${st.quota ? ' จาก ' + fmtMB(st.quota) : ''}` : '';
   try {
@@ -2013,6 +2067,7 @@ function wire() {
   $('smQueue').onclick = () => { act('add', { song: slim(menuSong) }); $('songMenu').hidden = true; };
   $('smPlay').onclick = () => { act('add', { song: slim(menuSong), now: true }); $('songMenu').hidden = true; };
   $('smFav').onclick = () => { toggleFav(menuSong); $('songMenu').hidden = true; };
+  $('smYt').onclick = () => { const y = ytBySong.get(menuSong.id); $('songMenu').hidden = true; if (y) { act('add', { song: slim(y[0]) }); toast('ต่อคิวคลิป YouTube: ' + y[0].title, { ms: 2500 }); } };
   $('btnPlay').onclick = () => { if (!isCopy() && !engine.kind && !queue.length && view[sel] && !coarse) act('add', { song: slim(view[sel]) }); else act('pause'); };
   $('btnStop').onclick = () => act('stop');
   $('btnNext').onclick = () => act('next');
@@ -2069,6 +2124,9 @@ function wire() {
   $('btnQuit').onclick = () => quitApp();
   $('libAdd').onclick = () => addLib();
   $('ytGo').onclick = () => ytGo();
+  $('ytWeb').onclick = () => ytGo({ web: true });
+  $('ytChAdd').onclick = async () => { const u = $('ytChUrl').value.trim(); if (!u) return; try { const r = await be.post('ytChannelAdd', { url: u }); $('ytChUrl').value = ''; toast(r.exists ? 'มีช่องนี้แล้ว' : `เพิ่มช่อง ${r.title} แล้ว – กำลังดึงรายชื่อคลิป`); renderYtChannels(); if (!r.exists) ytIndexRun(); } catch (e) { toast(e.message, { err: true, ms: 8000 }); } };
+  $('ytIdxRun').onclick = () => ytIndexRun();
   $('btnLyr').onclick = () => openLyrics();
   document.body.classList.toggle('bigstage', LS.get('bigStage', false));
   $('btnBig').onclick = () => { const on = !document.body.classList.contains('bigstage'); document.body.classList.toggle('bigstage', on); LS.set('bigStage', on); };
