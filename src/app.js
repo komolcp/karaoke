@@ -13,7 +13,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '3.0.0';
+const APP_VERSION = '3.0.1';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -623,7 +623,7 @@ function renderList() {
       if (!c[0].firstChild || c[0].firstChild.tagName !== 'IMG') c[0].innerHTML = '<img class="rth" alt="" loading="lazy">';
       if (c[0].firstChild.getAttribute('src') !== src0) c[0].firstChild.setAttribute('src', src0);
       c[3].textContent = fmtDur(s.duration);
-    } else { c[0].textContent = s.code || ''; c[3].textContent = s.key || ''; }
+    } else { c[0].textContent = /^0*$|^0+[^\x00-\x7f]/.test(s.code || '') ? '' : s.code; c[3].textContent = s.key || ''; }
     c[1].textContent = s.title || ''; c[2].textContent = s.artist || '';
     r.classList.toggle('ytrow', s.kind === 'yt');
     c[4].firstChild.textContent = (s.ext || '').toUpperCase(); c[4].firstChild.className = 't-' + s.kind;

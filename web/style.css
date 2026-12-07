@@ -720,3 +720,32 @@ input[type=text], select, .lib-add input, .ytbar input { background: rgba(5, 8, 
 .sm-vh { font-size: 13px; color: var(--muted); margin-top: 4px; }
 .sm-vers button.ver { display: flex; justify-content: space-between; align-items: center; gap: 10px; text-align: left; }
 .sm-vers button.ver small { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ===== v3.0.1 tablet / iPad fixes ===== */
+.ytpill[hidden] { display: none; }
+.top { padding-top: env(safe-area-inset-top); min-width: 0; }
+.topbtns { align-items: center; }
+.topbtns button, .tabs button { white-space: nowrap; }
+@media (min-width: 901px) {
+  .top { flex-wrap: nowrap; padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+  .topbtns { flex: none; } .tabs { min-width: 0; flex: none; } .search { min-width: 150px; }
+}
+.layout { grid-template-columns: minmax(0, 1fr) minmax(360px, 36vw); }
+.layout > * { min-width: 0; }
+@media (max-width: 1400px) {
+  .topbtns .lbl, .roomchip .rc-t { display: none; }
+  .top { gap: 10px; }
+  .brand-t { display: none; }
+  .tabs button { padding: 8px 7px; }
+}
+@media (min-width: 901px) and (max-width: 1300px) {
+  .kp-body { grid-template-columns: 196px minmax(0, 1.3fr) minmax(0, 1fr) 240px; }
+  .kp-btns { grid-template-columns: repeat(3, 1fr); }
+  .kp-btn { min-height: 44px; flex-direction: column; gap: 1px; font-size: 11px; padding: 2px; }
+  .kp-btn .ic .ico { width: 18px; height: 18px; }
+  .kp-top { gap: 10px; }
+}
+@media (min-width: 901px) and (max-width: 1060px) {
+  .tabs button { padding: 8px 5px; font-size: 14px; }
+  .tabs button .ico { display: none; }
+}
