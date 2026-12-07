@@ -43,6 +43,8 @@ const OUT = process.argv[2], RAR = process.argv[3];
   console.log('playing:', await p.textContent('#npTitle'));
   // drums
   await p.click('#btnDrums'); await p.waitForTimeout(300);
+  const kitN = await p.$$eval('#drumKit .kp', (x) => x.length); console.log('kit pieces:', kitN); assert.ok(kitN >= 15);
+  await p.click('#drumView [data-v="pads"]'); await p.waitForTimeout(200);
   for (const id of ['kick', 'snare', 'hhc', 'hho', 'crash', 'ride', 'tom1', 'tom2', 'floor', 'cow', 'clap', 'rim', 'ching', 'chap']) { await p.click('.pad-' + id); await p.waitForTimeout(40); }
   await p.keyboard.press('Space'); await p.keyboard.press('a'); await p.keyboard.press('3');
   const k = await p.evaluate(() => { const K = window.__karaoke; return { state: K.kit.ctx.state, shared: K.kit.ctx === K.engine.ctx }; });

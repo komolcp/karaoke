@@ -1,4 +1,5 @@
 import { DrumKit, PADS, KEYMAP } from './drums.js';
+import { buildKit } from './drumkit.js';
 const kit = new DrumKit();
 import { readPicked, buildSongs, checkDuplicates, uploadSongs, STATUS } from './addsongs.js';
 import { pickAndIndex, importFromPc } from './localimport.js';
@@ -16,7 +17,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '3.1.0';
+const APP_VERSION = '3.2.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -30,7 +31,7 @@ const settings = {
   musicVol: LS.get('musicVol', 0.85), micVol: LS.get('micVol', 0.8), echo: LS.get('echo', 0.3), monitorMic: LS.get('monitorMic', false),
   micDevice: LS.get('micDevice', ''),
   guitarOn: LS.get('guitarOn', false), guitarCapo: LS.get('guitarCapo', 'auto'), guitarSimple: LS.get('guitarSimple', false), guitarDiagram: LS.get('guitarDiagram', true),
-  tuning: LS.get('tuning', 'std'), a4: LS.get('a4', 440), drumVol: LS.get('drumVol', 0.9), drumToMaster: LS.get('drumToMaster', false), groupDup: LS.get('groupDup', true), ytInAll: LS.get('ytInAll', true), wallpaper: LS.get('wallpaper', 'nebula'), showTitle: LS.get('showTitle', true),
+  tuning: LS.get('tuning', 'std'), a4: LS.get('a4', 440), drumVol: LS.get('drumVol', 0.9), drumView: LS.get('drumView', 'kit'), drumToMaster: LS.get('drumToMaster', false), groupDup: LS.get('groupDup', true), ytInAll: LS.get('ytInAll', true), wallpaper: LS.get('wallpaper', 'nebula'), showTitle: LS.get('showTitle', true),
 };
 const save = (k, v) => { settings[k] = v; LS.set(k, v); };
 
@@ -2275,8 +2276,26 @@ function drumHit(id, v) {
   if (isCopy() && settings.drumToMaster && room) room.send('drum', { n: id, v: Math.round(v * 100) / 100 });
   else drumLocal(id, v);
 }
-let drumEls = null;
-function flashPad(id) { const el = drumEls && drumEls[id]; if (!el) return; el.classList.remove('hit'); void el.offsetWidth; el.classList.add('hit'); }
+let drumEls = null, kitView = null;
+function flashPad(id) {
+  if (settings.drumView === 'kit') { if (kitView) kitView.flash(id); return; }
+  const el = drumEls && drumEls[id]; if (!el) return; el.classList.remove('hit'); void el.offsetWidth; el.classList.add('hit');
+}
+function setDrumView(v) {
+  settings.drumView = v; LS.set('drumView', v);
+  for (const b of $('drumView').children) b.classList.toggle('on', b.dataset.v === v);
+  $('drumKitWrap').hidden = v !== 'kit'; $('drumPads').hidden = v === 'kit';
+  $('drumModal').querySelector('.sheet').classList.toggle('kitmode', v === 'kit');
+  if (v === 'kit') fitKit();
+}
+function fitKit() {
+  // biggest 1000:560 stage that fits the space left in the window
+  const wrap = $('drumKitWrap'), st = $('drumKit'); if (wrap.hidden) return;
+  const r = wrap.getBoundingClientRect(), rot = wrap.querySelector('.kit-rotate'), availH = Math.max(120, r.height - (rot && rot.offsetHeight ? rot.offsetHeight + 8 : 0));
+  const w = Math.min(r.width, availH * (1000 / 560));
+  st.style.width = w + 'px';
+}
+window.addEventListener('resize', () => { if (!$('drumModal').hidden) fitKit(); });
 function openDrums() {
   const box = $('drumPads');
   if (!drumEls) {
@@ -2296,10 +2315,15 @@ function openDrums() {
     }
   }
   kit.setVolume(settings.drumVol); $('drumVol').value = settings.drumVol;
+  if (!kitView) {
+    kitView = buildKit($('drumKit'), (id, v) => drumHit(id, v));
+    for (const b of $('drumView').children) b.onclick = () => setDrumView(b.dataset.v);
+  }
   $('drumToMaster').checked = settings.drumToMaster;
   $('drumSendRow').hidden = !isCopy();
   $('drumMuteSong').checked = !!curMix().mute[9];
   $('drumModal').hidden = false;
+  setDrumView(settings.drumView);
   kit.ensure();
 }
 function drumKey(e) {

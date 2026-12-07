@@ -17,7 +17,7 @@ export const PADS = [
   ['kick', 'กระเดื่อง', 'Kick', 'z', '#22e3ff'],
   ['chap', 'ฉับ', 'Chap', 'x', '#7dffb2'],
 ];
-export const KEYMAP = Object.fromEntries(PADS.map((p) => [p[3], p[0]]).concat([[' ', 'kick']]));
+export const KEYMAP = Object.fromEntries(PADS.map((p) => [p[3], p[0]]).concat([[' ', 'kick'], ['t', 'tom3'], ['5', 'crash2'], ['v', 'kick']]));
 
 export class DrumKit {
   constructor() { this.ctx = null; this.out = null; this.vol = 0.9; this.openHat = null; }
@@ -106,6 +106,11 @@ export class DrumKit {
         this.to(this.env(t, v * 0.55, 0.002, 1.5, this.filt('highpass', 4500, 0.4, this.noise(t, 1.7))));
         break;
       }
+      case 'crash2': {
+        this.metal([243, 337, 411, 587, 611, 901], t, v * 0.5, 1.3, 5200);
+        this.to(this.env(t, v * 0.5, 0.002, 1.1, this.filt('highpass', 6000, 0.4, this.noise(t, 1.3))));
+        break;
+      }
       case 'ride': {
         this.metal([317, 465, 528, 742, 893, 1167], t, v * 0.45, 1.0, 5500);
         const o = this.osc('sine', 3150, t, 1.1); this.to(this.env(t, v * 0.12, 0.001, 0.9, o));
@@ -113,6 +118,7 @@ export class DrumKit {
       }
       case 'tom1': this.tone(240, 165, t, v * 0.9, 0.32); this.to(this.env(t, v * 0.12, 0.001, 0.05, this.filt('lowpass', 3000, 0, this.noise(t, 0.08)))); break;
       case 'tom2': this.tone(175, 120, t, v * 0.95, 0.38); this.to(this.env(t, v * 0.12, 0.001, 0.05, this.filt('lowpass', 2500, 0, this.noise(t, 0.08)))); break;
+      case 'tom3': this.tone(142, 98, t, v * 0.97, 0.45); this.to(this.env(t, v * 0.12, 0.001, 0.05, this.filt('lowpass', 2200, 0, this.noise(t, 0.08)))); break;
       case 'floor': this.tone(118, 78, t, v, 0.55); this.to(this.env(t, v * 0.12, 0.001, 0.06, this.filt('lowpass', 2000, 0, this.noise(t, 0.08)))); break;
       case 'cow': {
         const mix = this.ctx.createGain(); mix.gain.value = 0.5;

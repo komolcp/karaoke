@@ -393,15 +393,17 @@
 </div>
 
 <div class="modal" id="drumModal" hidden>
-  <div class="sheet drum-sheet">
+  <div class="sheet drum-sheet kitmode">
     <div class="sheet-head"><h2><i data-i="drum"></i> กลองไฟฟ้า</h2><button class="x" data-close><i data-i="x"></i></button></div>
     <div class="sheet-body">
       <div class="drum-opts">
+        <div class="seg" id="drumView"><button data-v="kit" class="on">ชุดกลอง</button><button data-v="pads">แป้น</button></div>
         <label class="dvol"><i data-i="volume-2"></i> <input type="range" id="drumVol" min="0" max="1.5" step="0.05"></label>
         <label><input type="checkbox" id="drumMuteSong"> ปิดเสียงกลองในเพลง MIDI (ตีแทน)</label>
         <label id="drumSendRow"><input type="checkbox" id="drumToMaster"> ส่งเสียงไปดังที่เครื่อง Master</label>
       </div>
-      <div class="drum-pads" id="drumPads"></div>
+      <div class="kit-wrap" id="drumKitWrap"><div class="kit-stage" id="drumKit"></div><p class="kit-rotate">หมุนจอเป็นแนวนอนจะตีง่ายขึ้น</p></div>
+      <div class="drum-pads" id="drumPads" hidden></div>
       <p class="hint" id="drumHint">แตะแรงที่กลางแป้น = เสียงดัง ขอบแป้น = เสียงเบา · ใช้หลายนิ้วพร้อมกันได้ · บนคอมกดคีย์ตามที่เขียนบนแป้น (Space = กระเดื่อง)</p>
     </div>
   </div>
