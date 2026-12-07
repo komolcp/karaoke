@@ -8,7 +8,7 @@ const PIN = '1234';            // รหัสผ่านที่ต้อง�
 const MUSIC_FOLDER = 'Karaoke'; // ชื่อโฟลเดอร์เพลงใน My Drive หรือ ID ของโฟลเดอร์ · หลายโฟลเดอร์คั่นด้วยจุลภาค เช่น 'Karaoke, เพลงที่แชร์มา' (ใช้โฟลเดอร์ที่คนอื่นแชร์ให้ได้)
 
 /* ============================================================ */
-const VERSION = '2.0';
+const VERSION = '2.1';
 const SHEET_NAME = 'Songs';
 const HEAD = ['id', 'file', 'folder', 'ext', 'kind', 'size', 'modified', 'code', 'title', 'artist', 'key', 'lyrId', 'curId', 'lrcId', 'status', 'parentId'];
 const FOLDER_SHEET = '_Folders';
@@ -69,6 +69,8 @@ function doPost(e) {
       else if (b.a === 'ytChannelRemove') out = ytChannelRemove_(String(b.id || ''));
       else if (b.a === 'favSet') out = setFavs_(b.items || [], String(b.by || ''));
       else if (b.a === 'importSheet') out = importSheet_(String(b.src || ''));
+      else if (b.a === 'upload') out = uploadFiles_(String(b.dest || ''), b.files || []);
+      else if (b.a === 'addSongs') out = addSongs_(b.songs || []);
       else if (b.a === 'chordSet') out = setChords_(String(b.id || ''), String(b.chords || ''), String(b.title || ''), String(b.by || ''));
       else throw new Error('ไม่รู้จักคำสั่ง ' + b.a);
     } finally { lock.releaseLock(); }
@@ -724,6 +726,11 @@ function scanStep_(budgetMs, restart, serverMeta) {
     }
     const dirty = {};
     let changedFolders = 0, skippedFolders = 0, visited = 0;
+    if (props.getProperty('pairFix') !== '1') {
+      const noLyr = {}; rows.forEach((r) => { if (r[C.kind] === 'midi' && r[C.ext] !== 'emk' && !r[C.lyrId]) noLyr[r[C.parentId]] = 1; });
+      folders.forEach((f) => { if (noLyr[f[0]] && /(^|\/)songs?\/[^/]+/i.test(String(f[2]))) f[3] = -1; });
+      props.setProperty('pairFix', '1');
+    }
     if (restart) requeueRows_(rows, dirty);
     if (phase === 'walk') {
       const byId = {}, byParent = {};
@@ -751,13 +758,29 @@ function scanStep_(budgetMs, restart, serverMeta) {
         changedFolders++;
         // re-read this folder's files
         const sibling = (name) => { const gp = F[1]; if (!gp) return null; const g = auxList(gp).find((x) => x.folder && x.name.toLowerCase() === name); return g ? g.id : null; };
+        // eXtreme layout may nest numbered folders: NCN/Song/1/x.mid -> NCN/Lyrics/1/x.lyr
+        const mirror = (sub) => {
+          const segs = String(F[2] || '').split('/');
+          for (let up = 1; up <= 3 && up < segs.length; up++) {
+            if (!/^songs?$/i.test(segs[segs.length - 1 - up])) continue;
+            let anc = F; for (let k = 0; k < up && anc; k++) anc = folders[fIdx[anc[1]]];
+            if (!anc || !anc[1]) return null;
+            let cur = auxList(anc[1]).find((x) => x.folder && x.name.toLowerCase() === sub);
+            for (let k = segs.length - up; cur && k < segs.length; k++) { const nm = segs[k].toLowerCase(); cur = auxList(cur.id).find((x) => x.folder && x.name.toLowerCase() === nm); }
+            return cur ? cur.id : null;
+          }
+          return null;
+        };
         const findAux = (base, ext, sub) => {
           const want = (base + '.' + ext).toLowerCase();
           const here = files.find((x) => x.name.toLowerCase() === want); if (here) return here.id;
           if (!sub) return '';
-          const sf = sibling(sub); if (!sf) return '';
-          const hit = auxList(sf).find((x) => !x.folder && x.name.toLowerCase() === want);
-          return hit ? hit.id : '';
+          for (const sf of [sibling(sub), mirror(sub)]) {
+            if (!sf) continue;
+            const hit = auxList(sf).find((x) => !x.folder && x.name.toLowerCase() === want);
+            if (hit) return hit.id;
+          }
+          return '';
         };
         const keep = {};
         for (const f of files) {
@@ -1127,4 +1150,59 @@ function inflateRaw_(source) {
     else throw new Error('bad block');
   } while (!bfinal);
   return d.out;
+}
+
+
+/* ===== add new songs from the app (v2.1) — needs the Drive (write) permission ===== */
+const FOLDER_MIME = 'application/vnd.google-apps.folder';
+function childFolder_(parentId, name) {
+  const q = "'" + parentId + "' in parents and name = '" + name.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "' and mimeType = '" + FOLDER_MIME + "' and trashed = false";
+  const res = Drive.Files.list({ q: q, fields: 'files(id,name)', pageSize: 5, supportsAllDrives: true, includeItemsFromAllDrives: true });
+  if (res.files && res.files.length) return res.files[0].id;
+  return Drive.Files.create({ name: name, mimeType: FOLDER_MIME, parents: [parentId] }, null, { supportsAllDrives: true, fields: 'id' }).id;
+}
+/** files: [{rel: 'EMK/1/x.emk', b64}] under <first music folder>/<dest>; returns rel -> {id, parentId, folder, name, size, modified} */
+function uploadFiles_(dest, files) {
+  const root = musicFolders_()[0];
+  const cache = {}; cache[''] = root.id;
+  const folderOf = (relDir) => {
+    if (cache[relDir] !== undefined) return cache[relDir];
+    const i = relDir.lastIndexOf('/');
+    const parent = folderOf(i < 0 ? '' : relDir.slice(0, i));
+    return (cache[relDir] = childFolder_(parent, i < 0 ? relDir : relDir.slice(i + 1)));
+  };
+  const out = {};
+  for (const f of files) {
+    const full = [dest, f.rel].filter(Boolean).join('/').replace(/\/+/g, '/').replace(/^\/|\/$/g, '');
+    const j = full.lastIndexOf('/');
+    const dir = j < 0 ? '' : full.slice(0, j), name = full.slice(j + 1);
+    const pid = folderOf(dir);
+    // already uploaded (retry): reuse it
+    const q = "'" + pid + "' in parents and name = '" + name.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "' and trashed = false";
+    const ex = (Drive.Files.list({ q: q, fields: 'files(id,name,size,modifiedTime)', pageSize: 5, supportsAllDrives: true, includeItemsFromAllDrives: true }).files || [])[0];
+    let r = ex;
+    if (!r) {
+      const blob = Utilities.newBlob(Utilities.base64Decode(f.b64), 'application/octet-stream', name);
+      r = Drive.Files.create({ name: name, parents: [pid] }, blob, { supportsAllDrives: true, fields: 'id,name,size,modifiedTime' });
+    }
+    out[f.rel] = { id: r.id, parentId: pid, folder: [root.path, dir].filter(Boolean).join('/'), name: name, size: Number(r.size || 0), modified: r.modifiedTime || '', existed: !!ex };
+  }
+  return { files: out };
+}
+/** append song rows (details already read in the browser) */
+function addSongs_(songs) {
+  const sh = sheet_();
+  const n = Math.max(0, sh.getLastRow() - 1);
+  const ids = {}; if (n) sh.getRange(2, 1, n, 1).getValues().forEach((r) => (ids[r[0]] = 1));
+  const add = [];
+  for (const o of songs) {
+    if (!o.id || ids[o.id]) continue;
+    ids[o.id] = 1;
+    const r = new Array(HEAD.length).fill('');
+    for (const h of HEAD) if (o[h] !== undefined && o[h] !== null) r[C[h]] = o[h];
+    r[C.status] = 'ok';
+    add.push(r);
+  }
+  if (add.length) { sh.getRange(n + 2, 1, add.length, HEAD.length).setValues(add); bumpStamp_(); }
+  return { added: add.length, skipped: songs.length - add.length };
 }

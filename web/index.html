@@ -111,6 +111,7 @@
       <button id="btnMelody" class="kp-btn on" title="เสียงนำร้องของไฟล์ MIDI (F8)"><i class="led"></i><span class="ic"><i data-i="music-4"></i></span><span>เมโลดี้</span></button>
       <button id="btnGuitar" class="kp-btn" title="แสดงคอร์ดกีตาร์บนเนื้อร้อง (กดเพื่อเปิด และตั้งค่าคาโป้)"><i class="led"></i><span class="ic"><i data-i="guitar"></i></span><span>กีตาร์</span></button>
       <button id="btnTuner" class="kp-btn" title="ตั้งสายกีตาร์"><span class="ic"><i data-i="gauge"></i></span><span>ตั้งสาย</span></button>
+      <button id="btnDrums" class="kp-btn" title="กลองไฟฟ้า ตีประกอบเพลงด้วยนิ้ว (iPad / มือถือ) หรือคีย์บอร์ด"><span class="ic"><i data-i="drum"></i></span><span>กลอง</span></button>
     </div>
     <div class="kp-now">
       <div class="kp-np">
@@ -170,6 +171,8 @@
       <section>
         <h3>คลังเพลง Google Drive</h3>
         <div class="row"><span id="connInfo" class="path"></span></div>
+        <div class="row"><button id="btnAddSongs" class="primary"><i data-i="folder-plus"></i> เพิ่มเพลงใหม่ (.rar / .zip / ไฟล์ / โฟลเดอร์)</button></div>
+        <p class="hint">เลือกชุดเพลงใหม่ ระบบจะอ่านชื่อเพลงและตรวจเพลงซ้ำกับคลังก่อน แล้วอัปโหลดเฉพาะเพลงที่เลือกขึ้น Google Drive ให้ทุกเครื่องเห็นทันที</p>
         <div class="row"><button id="btnRescan" class="primary">อัปเดตรายชื่อเพลง</button><button id="btnReconnect">เปลี่ยนการเชื่อมต่อ</button></div>
         <p class="hint">เพิ่มเพลงลงโฟลเดอร์ใน Drive แล้วกด "อัปเดตรายชื่อเพลง" ทุกเครื่องจะเห็นเพลงใหม่ แก้ชื่อเพลงหรือศิลปินได้ในชีต Karaoke Songs</p>
         <div class="row"><button id="btnPcImport"><i data-i="folder-open"></i> อ่านข้อมูลเพลงจากโฟลเดอร์ใน PC (เร็ว)</button><button id="btnImportSheet"><i data-i="sheet"></i> นำเข้าจากชีตเดิม</button></div>
@@ -389,6 +392,40 @@
   </div>
 </div>
 
+<div class="modal" id="drumModal" hidden>
+  <div class="sheet drum-sheet">
+    <div class="sheet-head"><h2><i data-i="drum"></i> กลองไฟฟ้า</h2><button class="x" data-close><i data-i="x"></i></button></div>
+    <div class="sheet-body">
+      <div class="drum-opts">
+        <label class="dvol"><i data-i="volume-2"></i> <input type="range" id="drumVol" min="0" max="1.5" step="0.05"></label>
+        <label><input type="checkbox" id="drumMuteSong"> ปิดเสียงกลองในเพลง MIDI (ตีแทน)</label>
+        <label id="drumSendRow"><input type="checkbox" id="drumToMaster"> ส่งเสียงไปดังที่เครื่อง Master</label>
+      </div>
+      <div class="drum-pads" id="drumPads"></div>
+      <p class="hint" id="drumHint">แตะแรงที่กลางแป้น = เสียงดัง ขอบแป้น = เสียงเบา · ใช้หลายนิ้วพร้อมกันได้ · บนคอมกดคีย์ตามที่เขียนบนแป้น (Space = กระเดื่อง)</p>
+    </div>
+  </div>
+</div>
+<div class="modal" id="addModal" hidden>
+  <div class="sheet add-sheet">
+    <div class="sheet-head"><h2><i data-i="folder-plus"></i> เพิ่มเพลงใหม่</h2><button class="x" data-close><i data-i="x"></i></button></div>
+    <div class="sheet-body">
+      <p class="hint">เลือกไฟล์ชุดเพลง (.rar / .zip) ไฟล์เพลงหลายไฟล์ (EMK, MID+LYR+CUR, KAR, MP3, MP4) หรือทั้งโฟลเดอร์ ระบบอ่านไฟล์ในเครื่องนี้ ตรวจเพลงซ้ำกับคลังเพลงทุกคลัง แล้วอัปโหลดเฉพาะเพลงที่เลือก</p>
+      <div class="row"><button id="addPickFiles" class="primary"><i data-i="file-archive"></i> เลือกไฟล์</button><button id="addPickDir"><i data-i="folder-open"></i> เลือกโฟลเดอร์</button></div>
+      <input type="file" id="addFiles" multiple hidden accept=".rar,.zip,.emk,.mid,.midi,.kar,.lyr,.cur,.lrc,.mp3,.m4a,.wav,.ogg,.flac,.aac,.wma,.mp4,.m4v,.webm,.mkv,.mov,.avi,.mpg,.mpeg,.dat,.vob,.wmv,.flv,.ts,.3gp">
+      <input type="file" id="addDir" hidden webkitdirectory multiple>
+      <p class="hint" id="addStatus"></p>
+      <div id="addResult" hidden>
+        <div class="add-sum" id="addSum"></div>
+        <div class="row"><label><input type="checkbox" id="addOther"> เพิ่มเพลงที่มีแล้วแต่เป็นไฟล์คนละชนิดด้วย (เช่น มี NCN อยู่แล้ว แต่ชุดนี้เป็น EMK)</label></div>
+        <div class="add-list" id="addList"></div>
+        <div class="row add-dest"><label>เก็บใน Drive ที่ <input id="addDest" spellcheck="false"></label></div>
+        <p class="hint">โฟลเดอร์นี้อยู่ในโฟลเดอร์เพลงหลัก (โฟลเดอร์ย่อยในชุดเพลงคงเดิม) ต้องใช้โค้ด Apps Script เวอร์ชัน 2.1 ขึ้นไป</p>
+        <div class="row"><button class="primary" id="addGo"><i data-i="upload"></i> <span id="addGoLbl">เพิ่มเพลง</span></button></div>
+      </div>
+    </div>
+  </div>
+</div>
 <div class="modal" id="tunerModal" hidden>
   <div class="sheet narrow">
     <div class="sheet-head"><h2><i data-i="gauge"></i> ตั้งสายกีตาร์</h2><button class="x" data-close><i data-i="x"></i></button></div>

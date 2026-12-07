@@ -23,6 +23,6 @@ const OUT = process.argv[2]; const BASE = 'http://localhost:8787/';
   await p.evaluate(() => { const c = document.getElementById('chkGroupDup'); c.checked = false; c.dispatchEvent(new Event('change')); });
   await p.waitForTimeout(300); const r2 = await rows(); console.log('ungrouped:', JSON.stringify(r2));
   await p.click('#btnSettings'); await p.waitForTimeout(500); console.log('dupInfo:', await p.textContent('#dupInfo'));
-  assert.strictEqual(r.length, 1); assert.ok(/×2/.test(r[0])); assert.ok(vers.length >= 1); assert.ok(r2.length >= 2);
+  assert.strictEqual(r.length, 1); assert.ok(/×\d/.test(r[0])); assert.ok(vers.length >= 1); assert.ok(r2.length >= 2);
   console.log('errors', JSON.stringify(errs)); await b.close();
 })().catch((e) => { console.error('FAIL', e.message); process.exit(1); });

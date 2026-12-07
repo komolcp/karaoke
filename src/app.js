@@ -1,3 +1,6 @@
+import { DrumKit, PADS, KEYMAP } from './drums.js';
+const kit = new DrumKit();
+import { readPicked, buildSongs, checkDuplicates, uploadSongs, STATUS } from './addsongs.js';
 import { pickAndIndex, importFromPc } from './localimport.js';
 import { detectChords, chordName, namesFor, parseChord, chordsToText, chordsFromText, bestCapo, shown } from './chords.js';
 import { hydrateIcons, icon } from './icons.js';
@@ -13,7 +16,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '3.0.1';
+const APP_VERSION = '3.1.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -27,7 +30,7 @@ const settings = {
   musicVol: LS.get('musicVol', 0.85), micVol: LS.get('micVol', 0.8), echo: LS.get('echo', 0.3), monitorMic: LS.get('monitorMic', false),
   micDevice: LS.get('micDevice', ''),
   guitarOn: LS.get('guitarOn', false), guitarCapo: LS.get('guitarCapo', 'auto'), guitarSimple: LS.get('guitarSimple', false), guitarDiagram: LS.get('guitarDiagram', true),
-  tuning: LS.get('tuning', 'std'), a4: LS.get('a4', 440), groupDup: LS.get('groupDup', true), ytInAll: LS.get('ytInAll', true), wallpaper: LS.get('wallpaper', 'nebula'), showTitle: LS.get('showTitle', true),
+  tuning: LS.get('tuning', 'std'), a4: LS.get('a4', 440), drumVol: LS.get('drumVol', 0.9), drumToMaster: LS.get('drumToMaster', false), groupDup: LS.get('groupDup', true), ytInAll: LS.get('ytInAll', true), wallpaper: LS.get('wallpaper', 'nebula'), showTitle: LS.get('showTitle', true),
 };
 const save = (k, v) => { settings[k] = v; LS.set(k, v); };
 
@@ -310,6 +313,17 @@ function wireGuitar() {
   $('gtEdit').onclick = () => { $('guitarModal').hidden = true; openChordEditor(); };
   $('gtTuner').onclick = () => { $('guitarModal').hidden = true; openTuner(); };
   $('btnTuner').onclick = () => openTuner();
+  $('btnDrums').onclick = () => openDrums();
+  $('btnAddSongs').onclick = () => openAdd();
+  $('addPickFiles').onclick = () => $('addFiles').click();
+  $('addPickDir').onclick = () => $('addDir').click();
+  $('addFiles').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) addPicked(f); };
+  $('addDir').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) addPicked(f); };
+  $('addOther').onchange = (e) => { if (!addState) return; for (const s of addState.songs) if (s.status === 'other' && !s.bad) s.on = e.target.checked; renderAdd(); };
+  $('addGo').onclick = () => addUpload();
+  $('drumVol').oninput = (e) => { settings.drumVol = +e.target.value; LS.set('drumVol', settings.drumVol); kit.setVolume(settings.drumVol); };
+  $('drumToMaster').onchange = (e) => { settings.drumToMaster = e.target.checked; LS.set('drumToMaster', settings.drumToMaster); };
+  $('drumMuteSong').onchange = (e) => { if (!!curMix().mute[9] !== e.target.checked) mixMute(9); };
   $('ceSave').onclick = () => saveChordEdit(false);
   $('ceAuto').onclick = () => saveChordEdit(true);
 }
@@ -1314,10 +1328,11 @@ async function startRoom() {
     onCmd: (a, args, fromName) => exec(a, args, fromName),
     onChange: renderRoom, onRequest,
     onDenied: () => toast('เครื่อง Master ไม่อนุญาต', { err: true }),
+    onDrum: (d) => drumLocal(d.n, d.v),
     onOther: (e) => { if (e === 'pl') loadPlaylists(true); if (e === 'fav') loadFavs(true); },
     onCmdFailed: () => toast('ส่งคำสั่งถึงเครื่อง Master ไม่สำเร็จ กำลังเชื่อมต่อใหม่… ลองกดอีกครั้ง', { err: true, ms: 5000 }),
   });
-  window.__karaoke = { engine, stage, followTime, get library() { return library; }, get medley() { return medley; }, room, act, snapshot, get queue() { return queue; }, get follow() { return follow; }, get current() { return current; }, log: [] };
+  window.__karaoke = { kit, engine, stage, followTime, get library() { return library; }, get medley() { return medley; }, room, act, snapshot, get queue() { return queue; }, get follow() { return follow; }, get current() { return current; }, log: [] };
   renderRoom();
   try { await room.start(); }
   catch (e) { toast('ระบบห้องใช้ไม่ได้ตอนนี้ – ใช้งานเครื่องเดียวได้ตามปกติ (' + e.message + ')', { err: true, ms: 7000 }); }
@@ -1458,7 +1473,8 @@ function sizePreview() {
 /* ---------------- keyboard ---------------- */
 function onKey(e) {
   const inSearch = document.activeElement === $('q');
-  if (['settings', 'connect', 'songMenu', 'roomModal', 'reqModal', 'qMenu', 'askModal', 'plPick', 'eqModal', 'mixerModal', 'medleyModal'].some((id) => !$(id).hidden)) { if (e.key === 'Escape') closeModals(); return; }
+  if (['settings', 'connect', 'songMenu', 'roomModal', 'reqModal', 'qMenu', 'askModal', 'plPick', 'eqModal', 'mixerModal', 'medleyModal', 'addModal'].some((id) => !$(id).hidden)) { if (e.key === 'Escape') closeModals(); return; }
+  if (!$('drumModal').hidden) { drumKey(e); return; }
   const k = e.key;
   const fn = { F2: () => act('next'), F4: () => act('key', { d: -1 }), F5: () => act('key', { d: 1 }), F6: () => act('rate', { d: -0.05 }), F7: () => act('rate', { d: 0.05 }), F8: () => act('melody'), F9: () => act('rec'), F10: () => toggleTV(), F11: () => toggleFull() }[k];
   if (fn) { e.preventDefault(); fn(); return; }
@@ -1474,7 +1490,7 @@ function onKey(e) {
 }
 
 /* ---------------- settings ---------------- */
-function closeModals() { for (const id of ['settings', 'songMenu', 'roomModal', 'qMenu', 'plPick', 'eqModal', 'mixerModal', 'medleyModal']) $(id).hidden = true; if (!$('askModal').hidden) $('askCancel').click(); if (be) $('connect').hidden = true; }
+function closeModals() { for (const id of ['settings', 'songMenu', 'roomModal', 'qMenu', 'plPick', 'eqModal', 'mixerModal', 'medleyModal', 'drumModal', 'addModal']) $(id).hidden = true; if (!$('askModal').hidden) $('askCancel').click(); if (be) $('connect').hidden = true; }
 async function openSettings() {
   $('selTheme').value = settings.theme; $('chkAutoNext').checked = settings.autoNext; $('chkYtInAll').checked = settings.ytInAll; $('chkMonitor').checked = settings.monitorMic;
   renderSfSelect();
@@ -2192,7 +2208,7 @@ function wire() {
   vol('micVol', 'micVol', (v) => { engine.setMicVol(v); $('micVolV').textContent = Math.round(v * 100) + '%'; });
   vol('echo', 'echo', (v) => engine.setEcho(v));
   $('btnSettings').onclick = openSettings;
-  for (const id of ['settings', 'songMenu', 'roomModal', 'qMenu', 'plPick', 'eqModal', 'mixerModal', 'medleyModal', 'guitarModal', 'chordEdit', 'tunerModal', 'lyricsModal']) $(id).addEventListener('click', (e) => { if (e.target.id === id || e.target.closest('[data-close]')) $(id).hidden = true; });
+  for (const id of ['settings', 'songMenu', 'roomModal', 'qMenu', 'plPick', 'eqModal', 'mixerModal', 'medleyModal', 'guitarModal', 'chordEdit', 'tunerModal', 'lyricsModal', 'drumModal', 'addModal']) $(id).addEventListener('click', (e) => { if (e.target.id === id || e.target.closest('[data-close]')) $(id).hidden = true; });
   $('btnEmptyScan').onclick = () => rescan();
   $('btnRescan').onclick = () => { $('settings').hidden = true; rescan(); };
   $('btnPcImport').onclick = () => pcImport();
@@ -2247,3 +2263,123 @@ function wire() {
 }
 
 init();
+
+
+/* ---------------- electronic drums ---------------- */
+function drumLocal(id, v) {
+  // play through the karaoke engine when it exists, so the drums are also in recordings
+  if (engine && engine.ctx && kit.ctx !== engine.ctx) kit.attach(engine.ctx, [engine.ctx.destination, engine.recordDest].filter(Boolean));
+  kit.hit(id, v);
+}
+function drumHit(id, v) {
+  if (isCopy() && settings.drumToMaster && room) room.send('drum', { n: id, v: Math.round(v * 100) / 100 });
+  else drumLocal(id, v);
+}
+let drumEls = null;
+function flashPad(id) { const el = drumEls && drumEls[id]; if (!el) return; el.classList.remove('hit'); void el.offsetWidth; el.classList.add('hit'); }
+function openDrums() {
+  const box = $('drumPads');
+  if (!drumEls) {
+    drumEls = {};
+    for (const [id, th, en, key, col] of PADS) {
+      const b = document.createElement('button'); b.className = 'pad pad-' + id; b.style.setProperty('--pc', col);
+      b.innerHTML = '<b></b><small></small><kbd></kbd>';
+      b.querySelector('b').textContent = th; b.querySelector('small').textContent = en; b.querySelector('kbd').textContent = key === 'z' ? 'Z / Space' : key.toUpperCase();
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        const r = b.getBoundingClientRect(), dx = (e.clientX - r.left) / r.width - 0.5, dy = (e.clientY - r.top) / r.height - 0.5;
+        const v = 1 - Math.min(0.55, Math.hypot(dx, dy) * 0.9); // centre = loud, edge = soft
+        drumHit(id, v); flashPad(id);
+      });
+      b.addEventListener('contextmenu', (e) => e.preventDefault());
+      drumEls[id] = b; box.append(b);
+    }
+  }
+  kit.setVolume(settings.drumVol); $('drumVol').value = settings.drumVol;
+  $('drumToMaster').checked = settings.drumToMaster;
+  $('drumSendRow').hidden = !isCopy();
+  $('drumMuteSong').checked = !!curMix().mute[9];
+  $('drumModal').hidden = false;
+  kit.ensure();
+}
+function drumKey(e) {
+  if (e.key === 'Escape') { $('drumModal').hidden = true; return; }
+  if (e.ctrlKey || e.metaKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(document.activeElement && document.activeElement.tagName) && document.activeElement.type !== 'checkbox') return;
+  const id = KEYMAP[e.key.toLowerCase()];
+  if (!id) return;
+  e.preventDefault();
+  if (e.repeat) return;
+  drumHit(id, e.shiftKey ? 0.55 : 0.95); flashPad(id);
+}
+
+/* ---------------- add new songs (with duplicate check) ---------------- */
+let addState = null;
+function openAdd() {
+  if (!be) return;
+  $('settings').hidden = true; $('addModal').hidden = false;
+  if (!addState) { $('addResult').hidden = true; $('addStatus').textContent = ''; }
+}
+async function addPicked(files) {
+  const say = (t) => ($('addStatus').textContent = t);
+  $('addResult').hidden = true; addState = null;
+  try {
+    say('กำลังเปิดไฟล์…');
+    const { entries, packName } = await readPicked(files, say);
+    if (!entries.length) throw new Error('ไม่พบไฟล์เพลงที่รองรับ (EMK, MID+LYR, KAR, MP3, MP4 …)');
+    const songs = await buildSongs(entries, say);
+    if (!songs.length) throw new Error('ไม่พบไฟล์เพลงหลัก (มีแต่ไฟล์เนื้อร้อง/เคอร์เซอร์)');
+    checkDuplicates(songs, library);
+    addState = { songs, filter: '' };
+    $('addDest').value = 'เพลงใหม่/' + (packName || new Date().toISOString().slice(0, 7));
+    $('addOther').checked = false;
+    say(`อ่านแล้ว ${songs.length.toLocaleString()} เพลง จาก ${entries.length.toLocaleString()} ไฟล์ · เทียบกับคลัง ${library.length.toLocaleString()} เพลง`);
+    renderAdd(); $('addResult').hidden = false;
+  } catch (e) { say(''); toast('เปิดไฟล์ไม่ได้: ' + e.message, { err: true, ms: 9000 }); }
+}
+function renderAdd() {
+  const st = addState; if (!st) return;
+  const cnt = {}; for (const s of st.songs) cnt[s.status] = (cnt[s.status] || 0) + 1;
+  const sum = $('addSum'); sum.innerHTML = '';
+  const chip = (k, label, n) => { const b = document.createElement('button'); b.className = 'achip st-' + (k || 'all') + (st.filter === k ? ' on' : ''); b.textContent = `${label} ${n.toLocaleString()}`; b.onclick = () => { st.filter = st.filter === k ? '' : k; renderAdd(); }; sum.append(b); };
+  chip('', 'ทั้งหมด', st.songs.length);
+  for (const k of Object.keys(STATUS)) if (cnt[k]) chip(k, STATUS[k][0], cnt[k]);
+  const list = $('addList'); list.innerHTML = '';
+  const head = document.createElement('div'); head.className = 'arow ahead'; head.innerHTML = '<span></span><span>สถานะ</span><span>ชนิด</span><span>รหัส</span><span>ชื่อเพลง</span><span>ศิลปิน</span><span>คีย์</span>'; list.append(head);
+  for (const s of st.songs) {
+    if (st.filter && s.status !== st.filter) continue;
+    const r = document.createElement('label'); r.className = 'arow' + (s.on ? ' on' : '');
+    r.innerHTML = '<span><input type="checkbox"></span><span class="ast"></span><span class="aft"></span><span class="acd"></span><span class="atl"><b></b><small></small></span><span class="aar"></span><span class="akey"></span>';
+    const cb = r.querySelector('input'); cb.checked = s.on; cb.disabled = !!s.bad;
+    cb.onchange = () => { s.on = cb.checked; r.classList.toggle('on', s.on); updateAddGo(); };
+    const stEl = r.querySelector('.ast'); stEl.textContent = STATUS[s.status][0]; stEl.className = 'ast st-' + s.status; stEl.title = STATUS[s.status][1];
+    r.querySelector('.aft').textContent = s.fmt; r.querySelector('.acd').textContent = s.code || '';
+    r.querySelector('.atl b').textContent = s.title;
+    const m = s.match;
+    r.querySelector('.atl small').textContent = s.bad || (m ? (s.status === 'pack' ? 'ใช้แบบ ' + m.fmt + ' ' + (m.code || '') : 'มีแล้ว: ' + (m.ext || '').toUpperCase() + (m.code ? ' ' + m.code : '') + (m.folder ? ' · ' + m.folder : '') + (m.srcName ? ' · ' + m.srcName : '')) : s.note || '');
+    r.querySelector('.aar').textContent = s.artist; r.querySelector('.akey').textContent = s.key;
+    list.append(r);
+  }
+  updateAddGo();
+}
+function updateAddGo() {
+  const n = addState ? addState.songs.filter((s) => s.on).length : 0;
+  $('addGoLbl').textContent = n ? `เพิ่ม ${n.toLocaleString()} เพลงลง Drive` : 'ยังไม่ได้เลือกเพลง';
+  $('addGo').disabled = !n;
+}
+async function addUpload() {
+  const st = addState; if (!st || !be) return;
+  const pick = st.songs.filter((s) => s.on);
+  if (!pick.length) return;
+  const dest = $('addDest').value.trim().replace(/^\/+|\/+$/g, '');
+  const say = (t) => ($('addStatus').textContent = t);
+  $('addGo').disabled = true;
+  try {
+    const r = await uploadSongs(be, pick, dest, (p) => say(`กำลังอัปโหลด… ${p.done.toLocaleString()} / ${p.total.toLocaleString()} เพลง`));
+    say(`เพิ่มเพลงใหม่แล้ว ${r.added.toLocaleString()} เพลง → ${dest}`);
+    toast(`เพิ่มเพลงใหม่ ${r.added.toLocaleString()} เพลงแล้ว ทุกเครื่องจะเห็นเพลงใหม่`, { ms: 7000 });
+    await loadLibrary(true);
+    checkDuplicates(st.songs, library); renderAdd();
+  } catch (e) {
+    say(''); toast('เพิ่มเพลงไม่สำเร็จ: ' + e.message, { err: true, ms: 12000 }); $('addGo').disabled = false;
+  }
+}

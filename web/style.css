@@ -749,3 +749,56 @@ input[type=text], select, .lib-add input, .ytbar input { background: rgba(5, 8, 
   .tabs button { padding: 8px 5px; font-size: 14px; }
   .tabs button .ico { display: none; }
 }
+
+/* ===== v3.1 control buttons: 7 buttons in a 4-column grid ===== */
+.kp-btns { grid-template-columns: repeat(4, 1fr) !important; }
+.kp-btns .kp-btn { flex-direction: column; gap: 1px; font-size: 11px; min-height: 44px; padding: 2px; }
+.kp-btns .kp-btn .ic .ico { width: 18px; height: 18px; }
+@media (max-width: 900px) { .kp-btns .kp-btn { min-height: 50px; font-size: 12px; } }
+
+/* ===== electronic drums ===== */
+.drum-sheet { width: min(1100px, 96vw); }
+.drum-opts { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; margin-bottom: 10px; }
+.drum-opts .dvol { display: flex; align-items: center; gap: 8px; } .drum-opts .dvol input { width: 160px; }
+.drum-pads { display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: minmax(84px, 15vh); gap: 10px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.pad { --pc: #22e3ff; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: 18px; color: #fff;
+  background: radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--pc) 38%, #1b2250) 0%, #121733 62%, #0a0d22 100%);
+  border: 1px solid color-mix(in srgb, var(--pc) 55%, transparent);
+  box-shadow: inset 0 2px 0 rgba(255,255,255,.18), inset 0 -6px 14px rgba(0,0,0,.5), 0 6px 16px rgba(0,0,0,.45), 0 0 14px color-mix(in srgb, var(--pc) 25%, transparent);
+  touch-action: none; transition: transform .06s; }
+.pad b { font-size: clamp(16px, 2.4vw, 24px); text-shadow: 0 0 10px color-mix(in srgb, var(--pc) 70%, transparent); }
+.pad small { font-size: 11px; color: rgba(255,255,255,.6); letter-spacing: .5px; }
+.pad kbd { position: absolute; top: 6px; right: 9px; font: 600 10px/1 system-ui; color: rgba(255,255,255,.4); }
+.pad:active { transform: scale(.97); }
+.pad.hit { animation: padhit .22s ease-out; }
+@keyframes padhit { 0% { background: radial-gradient(circle, #fff 0%, var(--pc) 45%, #121733 100%); box-shadow: 0 0 34px var(--pc), inset 0 0 20px #fff; } 100% { } }
+.pad-kick { grid-column: span 3; }
+.pad-kick b { font-size: clamp(20px, 3vw, 30px); }
+@media (pointer: coarse) { .pad kbd { display: none; } }
+@media (max-width: 900px) {
+  #drumModal .sheet { width: 100vw; height: 100dvh; max-height: none; border-radius: 0; }
+  .drum-pads { grid-auto-rows: minmax(64px, calc((100dvh - 230px) / 4)); gap: 7px; }
+  #drumHint { display: none; }
+}
+
+/* ===== add new songs ===== */
+.add-sheet { width: min(1150px, 96vw); }
+.add-sum { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.achip { border-radius: 999px; padding: 5px 12px; font-size: 13px; }
+.achip.on { outline: 2px solid var(--accent); }
+.st-new { color: #7dffb2; } .st-pack { color: #ffd24a; } .st-other { color: #ff9f5a; } .st-have, .st-file { color: #ff7b8f; }
+.add-list { max-height: 46vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: rgba(0,0,0,.2); }
+.arow { display: grid; grid-template-columns: 30px 118px 78px 96px minmax(0, 2fr) minmax(0, 1.2fr) 46px; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid rgba(255,255,255,.05); font-size: 14px; cursor: pointer; }
+.arow:not(.on):not(.ahead) { opacity: .62; }
+.arow.ahead { position: sticky; top: 0; background: #11163a; color: var(--muted); font-size: 12px; cursor: default; z-index: 1; }
+.arow .ast { font-size: 12px; font-weight: 700; }
+.arow .atl { min-width: 0; display: flex; flex-direction: column; }
+.arow .atl b, .arow .aar, .arow .atl small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.arow .atl small { color: var(--muted); font-size: 11px; }
+.arow .aft, .arow .acd, .arow .akey { color: var(--muted); font-size: 12px; }
+.add-dest input { width: min(420px, 70vw); margin-left: 6px; }
+@media (max-width: 900px) {
+  .arow { grid-template-columns: 26px 84px minmax(0, 1fr) 40px; }
+  .arow .aft, .arow .acd, .arow .aar { display: none; }
+}
+body:has(#drumModal:not([hidden])) .toast { pointer-events: none; opacity: .55; }

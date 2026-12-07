@@ -1,1 +1,1 @@
-{ "name": "karaoke-web", "version": "2.0.0", "private": true, "type": "module", "scripts": { "build": "node build.mjs" } }
+{"name":"karaoke-web","version":"2.0.0","private":true,"type":"module","scripts":{"build":"node build.mjs"},"dependencies":{"@soundtouchjs/audio-worklet":"^2.1.1","@supabase/realtime-js":"^2.120.0","fflate":"^0.8.3","node-unrar-js":"^2.0.2","spessasynth_core":"^4.4.10","spessasynth_lib":"^4.4.8"},"devDependencies":{"esbuild":"^0.28.2"}}

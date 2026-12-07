@@ -49,7 +49,7 @@ function makeDrive(root) {
     }
     return { status: 200, body: data };
   }
-  return { handle, byId, idOf };
+  return { handle, byId, idOf, root };
 }
 
 function makeGas(codePath, driveIn, statePath) {
@@ -109,7 +109,17 @@ function makeGas(codePath, driveIn, statePath) {
       const r = drive.handle('GET', u.pathname + u.search, { Authorization: 'Bearer tok-1' });
       stats.listCalls++;
       return JSON.parse(r.body.toString());
+    }, create: (res, blob, opts) => {
+      const par = drive.byId.get(res.parents[0]); const prel = par ? par.rel : '';
+      const rel = prel ? prel + '/' + res.name : res.name; const abs = path.join(drive.root, rel);
+      if (res.mimeType === 'application/vnd.google-apps.folder') fs.mkdirSync(abs, { recursive: true });
+      else fs.writeFileSync(abs, Buffer.from(blob.bytes));
+      const st = fs.statSync(abs); const id = drive.idOf(rel);
+      const f = { id, name: res.name, rel, parent: res.parents[0], folder: st.isDirectory(), size: st.size, modifiedTime: st.mtime.toISOString() };
+      drive.byId.set(id, f); stats.creates = (stats.creates || 0) + 1;
+      return { id, name: f.name, size: String(f.size), modifiedTime: f.modifiedTime };
     } } },
+    Utilities: { base64Decode: (s) => Array.from(Buffer.from(s, 'base64')), newBlob: (bytes, type, name) => ({ bytes, type, name }) },
     YouTube: (() => {
       // fake channels: gmm (120 clips, #5 cannot be embedded), art (10), rs (3)
       const CH = { gmmkaraoke: ['UCgmm0000000000000000000', 'GMM Karaoke', 120], artfloor101: ['UCart0000000000000000000', 'Art Floor', 10], rskaraoke8145: ['UCrs00000000000000000000', 'RS Karaoke', 3] };

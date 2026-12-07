@@ -5,6 +5,7 @@ const nm = (p) => path.join('node_modules', p);
 fs.mkdirSync('web/vendor', { recursive: true });
 fs.mkdirSync('web/fonts', { recursive: true });
 fs.copyFileSync(nm('spessasynth_lib/dist/spessasynth_processor.min.js'), 'web/vendor/spessasynth_processor.min.js');
+fs.copyFileSync(nm('node-unrar-js/dist/js/unrar.wasm'), 'web/vendor/unrar.wasm');
 fs.copyFileSync(nm('@soundtouchjs/audio-worklet/.dist/soundtouch-processor.js'), 'web/vendor/soundtouch-processor.js');
 for (const f of fs.readdirSync('../karaoke/ui/fonts')) fs.copyFileSync(path.join('../karaoke/ui/fonts', f), path.join('web/fonts', f));
 const sf = '/home/claude/mrbumpy409/generaluser-gs/GeneralUser-GS.sf2';
