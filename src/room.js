@@ -258,7 +258,7 @@ export class Room {
 
   send(e, d) {
     if (!this.conn) return;
-    try { const L = window.__karaoke && window.__karaoke.log; if (L && e !== 'tick' && e !== 'drum') { L.push([Date.now() % 100000, 'out', e]); if (L.length > 200) L.shift(); } } catch { }
+    try { const L = window.__karaoke && window.__karaoke.log; if (L && e !== 'tick' && e !== 'drum' && e !== 'dj') { L.push([Date.now() % 100000, 'out', e]); if (L.length > 200) L.shift(); } } catch { }
     const r = this.conn.send(e, { ...d, from: this.id, fromName: this.name });
     if (r && r.then) r.then((x) => { if (x && x !== 'ok') { try { const L = window.__karaoke.log; L.push([Date.now() % 100000, 'sendResult', e, String(x)]); if (L.length > 200) L.shift(); } catch { } } });
   }
@@ -362,9 +362,10 @@ export class Room {
     this.lastIn = Date.now();
     if (e === 'ping') return;
     if (e === 'ack') { if (d.to === this.id) { const p = this.pending.get(d.cid); if (p) { clearTimeout(p.timer); this.pending.delete(d.cid); } } return; }
-    try { const L = window.__karaoke && window.__karaoke.log; if (L && e !== 'tick' && e !== 'drum') { L.push([Date.now() % 100000, 'in', e, d.fromName || '']); if (L.length > 200) L.shift(); } } catch { }
+    try { const L = window.__karaoke && window.__karaoke.log; if (L && e !== 'tick' && e !== 'drum' && e !== 'dj') { L.push([Date.now() % 100000, 'in', e, d.fromName || '']); if (L.length > 200) L.shift(); } } catch { }
     if (e === 'hello' && !this.isCopy) { this.stateChanged(); return; }
     if (e === 'drum') { if (!this.isCopy && this.app.onDrum) this.app.onDrum(d); return; }
+    if (e === 'dj') { if (!this.isCopy && this.app.onDj) this.app.onDj(d); return; }
     if (e === 'tping' && !this.isCopy) { this.send('tpong', { to: d.from, t0: d.t0, tm: epochNow() }); return; }
     if (e === 'tpong') { if (d.to === this.id) this.clockSample(d); return; }
     if (e === 'state' && this.isCopy) {

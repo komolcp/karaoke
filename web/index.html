@@ -111,6 +111,7 @@
       <button id="btnMelody" class="kp-btn on" title="เสียงนำร้องของไฟล์ MIDI (F8)"><i class="led"></i><span class="ic"><i data-i="music-4"></i></span><span>เมโลดี้</span></button>
       <button id="btnGuitar" class="kp-btn" title="แสดงคอร์ดกีตาร์บนเนื้อร้อง (กดเพื่อเปิด และตั้งค่าคาโป้)"><i class="led"></i><span class="ic"><i data-i="guitar"></i></span><span>กีตาร์</span></button>
       <button id="btnTuner" class="kp-btn" title="ตั้งสายกีตาร์"><span class="ic"><i data-i="gauge"></i></span><span>ตั้งสาย</span></button>
+      <button id="btnDj" class="kp-btn" title="DJ: ปุ่มเสียงประกอบ และเอฟเฟกต์เพลง (ฟิลเตอร์ เอคโค่ ลดเพลงพูด)"><i class="led"></i><span class="ic"><i data-i="disc-3"></i></span><span>DJ</span></button>
       <button id="btnDrums" class="kp-btn" title="กลองไฟฟ้า ตีประกอบเพลงด้วยนิ้ว (iPad / มือถือ) หรือคีย์บอร์ด"><span class="ic"><i data-i="drum"></i></span><span>กลอง</span></button>
     </div>
     <div class="kp-now">
@@ -405,6 +406,41 @@
       <div class="kit-wrap" id="drumKitWrap"><div class="kit-stage" id="drumKit"></div><p class="kit-rotate">หมุนจอเป็นแนวนอนจะตีง่ายขึ้น</p></div>
       <div class="drum-pads" id="drumPads" hidden></div>
       <p class="hint" id="drumHint">แตะแรงที่กลางแป้น = เสียงดัง ขอบแป้น = เสียงเบา · ใช้หลายนิ้วพร้อมกันได้ · บนคอมกดคีย์ตามที่เขียนบนแป้น (Space = กระเดื่อง)</p>
+    </div>
+  </div>
+</div>
+<div class="modal" id="djModal" hidden>
+  <div class="sheet dj-sheet">
+    <div class="sheet-head"><h2><i data-i="disc-3"></i> DJ Mixer</h2><button class="x" data-close><i data-i="x"></i></button></div>
+    <div class="sheet-body">
+      <div class="dj-top">
+        <div class="dj-filter">
+          <div class="dj-lbl">ฟิลเตอร์เพลง <small id="djFilterVal">ปกติ</small></div>
+          <input type="range" id="djFilter" min="-1" max="1" step="0.01" value="0">
+          <div class="dj-scale"><span>◀ ทึบ (เบสล้วน)</span><button id="djFilterReset" class="link">ปกติ</button><span>บาง (แหลม) ▶</span></div>
+        </div>
+        <button id="djEcho" class="dj-hold"><i data-i="audio-waveform"></i><b>เอคโค่</b><small>กดค้าง</small></button>
+        <button id="djTalk" class="dj-hold"><i data-i="megaphone"></i><b>ลดเพลงพูด</b><small>กดค้าง</small></button>
+        <div class="dj-side">
+          <label class="dvol"><i data-i="volume-2"></i> <input type="range" id="djVol" min="0" max="1.5" step="0.05"></label>
+          <label><input type="checkbox" id="djLatch"> แตะครั้งเดียวค้างไว้</label>
+          <label id="djSendRow"><input type="checkbox" id="djToMaster"> ส่งไปดังที่เครื่อง Master</label>
+        </div>
+      </div>
+      <div class="dj-pads" id="djPads"></div>
+      <p class="hint" id="djHint">แตะแป้นเพื่อเล่น แตะซ้ำเพื่อหยุด · แป้น "เสียงของฉัน" กดค้าง (หรือคลิกขวา) เพื่ออัดเสียงจากไมค์หรือเลือกไฟล์เสียง · คอมกดคีย์ 1-4 Q-R A-F Z-V</p>
+    </div>
+  </div>
+</div>
+<div class="modal" id="djEdit" hidden>
+  <div class="sheet" style="width:min(460px,94vw)">
+    <div class="sheet-head"><h2><i data-i="mic"></i> <span id="djEditTitle">เสียงของฉัน</span></h2><button class="x" data-close><i data-i="x"></i></button></div>
+    <div class="sheet-body">
+      <div class="row"><label>ชื่อปุ่ม <input id="djEditName" maxlength="14" spellcheck="false"></label></div>
+      <div class="row"><button id="djRec" class="primary"><i data-i="circle-dot"></i> <span id="djRecLbl">อัดเสียงจากไมค์</span></button><button id="djFileBtn"><i data-i="folder-open"></i> เลือกไฟล์เสียง</button></div>
+      <input type="file" id="djFile" accept="audio/*,video/*" hidden>
+      <p class="hint" id="djEditInfo">อัดได้ยาวสุด 15 วินาที หรือเลือกไฟล์ MP3 / WAV / M4A (ไม่เกิน 5 MB) เสียงเก็บไว้ในเครื่องนี้</p>
+      <div class="row"><button id="djTry"><i data-i="play"></i> ลองฟัง</button><button id="djClear"><i data-i="trash-2"></i> ลบเสียง</button><button id="djSave" class="primary">บันทึก</button></div>
     </div>
   </div>
 </div>

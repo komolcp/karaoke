@@ -1,6 +1,9 @@
 import { DrumKit, PADS, KEYMAP } from './drums.js';
 import { buildKit } from './drumkit.js';
+import { Sampler, DjBus, FX_PADS, CUSTOM_SLOTS, PAD_KEYS } from './sampler.js';
 const kit = new DrumKit();
+const sampler = new Sampler();
+let djBus = null;
 import { readPicked, buildSongs, checkDuplicates, uploadSongs, STATUS } from './addsongs.js';
 import { pickAndIndex, importFromPc } from './localimport.js';
 import { detectChords, chordName, namesFor, parseChord, chordsToText, chordsFromText, bestCapo, shown } from './chords.js';
@@ -17,7 +20,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '3.2.0';
+const APP_VERSION = '3.3.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -31,7 +34,7 @@ const settings = {
   musicVol: LS.get('musicVol', 0.85), micVol: LS.get('micVol', 0.8), echo: LS.get('echo', 0.3), monitorMic: LS.get('monitorMic', false),
   micDevice: LS.get('micDevice', ''),
   guitarOn: LS.get('guitarOn', false), guitarCapo: LS.get('guitarCapo', 'auto'), guitarSimple: LS.get('guitarSimple', false), guitarDiagram: LS.get('guitarDiagram', true),
-  tuning: LS.get('tuning', 'std'), a4: LS.get('a4', 440), drumVol: LS.get('drumVol', 0.9), drumView: LS.get('drumView', 'kit'), drumToMaster: LS.get('drumToMaster', false), groupDup: LS.get('groupDup', true), ytInAll: LS.get('ytInAll', true), wallpaper: LS.get('wallpaper', 'nebula'), showTitle: LS.get('showTitle', true),
+  tuning: LS.get('tuning', 'std'), a4: LS.get('a4', 440), drumVol: LS.get('drumVol', 0.9), djVol: LS.get('djVol', 0.8), djToMaster: LS.get('djToMaster', false), djLatch: LS.get('djLatch', false), drumView: LS.get('drumView', 'kit'), drumToMaster: LS.get('drumToMaster', false), groupDup: LS.get('groupDup', true), ytInAll: LS.get('ytInAll', true), wallpaper: LS.get('wallpaper', 'nebula'), showTitle: LS.get('showTitle', true),
 };
 const save = (k, v) => { settings[k] = v; LS.set(k, v); };
 
@@ -315,6 +318,8 @@ function wireGuitar() {
   $('gtTuner').onclick = () => { $('guitarModal').hidden = true; openTuner(); };
   $('btnTuner').onclick = () => openTuner();
   $('btnDrums').onclick = () => openDrums();
+  $('btnDj').onclick = () => openDj();
+  djInitUi();
   $('btnAddSongs').onclick = () => openAdd();
   $('addPickFiles').onclick = () => $('addFiles').click();
   $('addPickDir').onclick = () => $('addDir').click();
@@ -1330,10 +1335,11 @@ async function startRoom() {
     onChange: renderRoom, onRequest,
     onDenied: () => toast('เครื่อง Master ไม่อนุญาต', { err: true }),
     onDrum: (d) => drumLocal(d.n, d.v),
+    onDj: (d) => djLocal(d),
     onOther: (e) => { if (e === 'pl') loadPlaylists(true); if (e === 'fav') loadFavs(true); },
     onCmdFailed: () => toast('ส่งคำสั่งถึงเครื่อง Master ไม่สำเร็จ กำลังเชื่อมต่อใหม่… ลองกดอีกครั้ง', { err: true, ms: 5000 }),
   });
-  window.__karaoke = { kit, engine, stage, followTime, get library() { return library; }, get medley() { return medley; }, room, act, snapshot, get queue() { return queue; }, get follow() { return follow; }, get current() { return current; }, log: [] };
+  window.__karaoke = { kit, sampler, get djBus() { return djBus; }, engine, stage, followTime, get library() { return library; }, get medley() { return medley; }, room, act, snapshot, get queue() { return queue; }, get follow() { return follow; }, get current() { return current; }, log: [] };
   renderRoom();
   try { await room.start(); }
   catch (e) { toast('ระบบห้องใช้ไม่ได้ตอนนี้ – ใช้งานเครื่องเดียวได้ตามปกติ (' + e.message + ')', { err: true, ms: 7000 }); }
@@ -1474,7 +1480,8 @@ function sizePreview() {
 /* ---------------- keyboard ---------------- */
 function onKey(e) {
   const inSearch = document.activeElement === $('q');
-  if (['settings', 'connect', 'songMenu', 'roomModal', 'reqModal', 'qMenu', 'askModal', 'plPick', 'eqModal', 'mixerModal', 'medleyModal', 'addModal'].some((id) => !$(id).hidden)) { if (e.key === 'Escape') closeModals(); return; }
+  if (['settings', 'connect', 'songMenu', 'roomModal', 'reqModal', 'qMenu', 'askModal', 'plPick', 'eqModal', 'mixerModal', 'medleyModal', 'addModal', 'djEdit'].some((id) => !$(id).hidden)) { if (e.key === 'Escape') closeModals(); return; }
+  if (!$('djModal').hidden) { djKey(e); return; }
   if (!$('drumModal').hidden) { drumKey(e); return; }
   const k = e.key;
   const fn = { F2: () => act('next'), F4: () => act('key', { d: -1 }), F5: () => act('key', { d: 1 }), F6: () => act('rate', { d: -0.05 }), F7: () => act('rate', { d: 0.05 }), F8: () => act('melody'), F9: () => act('rec'), F10: () => toggleTV(), F11: () => toggleFull() }[k];
@@ -1491,7 +1498,7 @@ function onKey(e) {
 }
 
 /* ---------------- settings ---------------- */
-function closeModals() { for (const id of ['settings', 'songMenu', 'roomModal', 'qMenu', 'plPick', 'eqModal', 'mixerModal', 'medleyModal', 'drumModal', 'addModal']) $(id).hidden = true; if (!$('askModal').hidden) $('askCancel').click(); if (be) $('connect').hidden = true; }
+function closeModals() { for (const id of ['settings', 'songMenu', 'roomModal', 'qMenu', 'plPick', 'eqModal', 'mixerModal', 'medleyModal', 'drumModal', 'addModal', 'djModal', 'djEdit']) $(id).hidden = true; if (!$('askModal').hidden) $('askCancel').click(); if (be) $('connect').hidden = true; }
 async function openSettings() {
   $('selTheme').value = settings.theme; $('chkAutoNext').checked = settings.autoNext; $('chkYtInAll').checked = settings.ytInAll; $('chkMonitor').checked = settings.monitorMic;
   renderSfSelect();
@@ -2209,7 +2216,7 @@ function wire() {
   vol('micVol', 'micVol', (v) => { engine.setMicVol(v); $('micVolV').textContent = Math.round(v * 100) + '%'; });
   vol('echo', 'echo', (v) => engine.setEcho(v));
   $('btnSettings').onclick = openSettings;
-  for (const id of ['settings', 'songMenu', 'roomModal', 'qMenu', 'plPick', 'eqModal', 'mixerModal', 'medleyModal', 'guitarModal', 'chordEdit', 'tunerModal', 'lyricsModal', 'drumModal', 'addModal']) $(id).addEventListener('click', (e) => { if (e.target.id === id || e.target.closest('[data-close]')) $(id).hidden = true; });
+  for (const id of ['settings', 'songMenu', 'roomModal', 'qMenu', 'plPick', 'eqModal', 'mixerModal', 'medleyModal', 'guitarModal', 'chordEdit', 'tunerModal', 'lyricsModal', 'drumModal', 'addModal', 'djModal', 'djEdit']) $(id).addEventListener('click', (e) => { if (e.target.id === id || e.target.closest('[data-close]')) $(id).hidden = true; });
   $('btnEmptyScan').onclick = () => rescan();
   $('btnRescan').onclick = () => { $('settings').hidden = true; rescan(); };
   $('btnPcImport').onclick = () => pcImport();
@@ -2406,4 +2413,177 @@ async function addUpload() {
   } catch (e) {
     say(''); toast('เพิ่มเพลงไม่สำเร็จ: ' + e.message, { err: true, ms: 12000 }); $('addGo').disabled = false;
   }
+}
+
+
+/* ---------------- DJ mixer: sampler pads + live effects on the music ---------------- */
+function djAttach() {
+  if (!engine || !engine.ctx) return;
+  if (sampler.ctx !== engine.ctx) sampler.attach(engine.ctx, [engine.ctx.destination, engine.recordDest].filter(Boolean));
+  if (!djBus && engine.eqOut) { try { djBus = new DjBus(engine); } catch (e) { console.error('dj bus', e); } }
+}
+function echoBeat() {
+  // dotted-eighth echo that follows the song's tempo (MIDI); 0.375 s otherwise
+  const s = stage && stage.song;
+  try { if (s && s.tempoAt) { const bpm = s.tempoAt(engine.time || 0) * (engine.rate || 1); if (bpm > 40 && bpm < 240) return Math.min(1.5, (60 / bpm) * 0.75); } } catch { }
+  return 0.375;
+}
+function djLocal(a) {
+  djAttach();
+  if (a.p) { const r = sampler.press(a.p); if (r === 'empty') toast('ปุ่มนี้ยังไม่มีเสียง กดค้างเพื่ออัดเสียงหรือเลือกไฟล์', { ms: 2500 }); djPadState(); return; }
+  if (!djBus) return;
+  if (a.f === 'filter') djBus.setFilter(+a.v || 0);
+  else if (a.f === 'echo') djBus.setEcho(!!a.on, echoBeat());
+  else if (a.f === 'talk') djBus.setTalk(!!a.on);
+  djFxState();
+}
+function djDo(a) {
+  const custom = a.p && a.p.startsWith('my');
+  if (isCopy() && settings.djToMaster && room && !custom) room.send('dj', a);
+  else djLocal(a);
+}
+let djEls = null, djPadTimer = null;
+function djPadState() {
+  if (!djEls) return;
+  for (const [id, el] of Object.entries(djEls)) el.classList.toggle('playing', sampler.isPlaying(id));
+  clearTimeout(djPadTimer);
+  if ([...sampler.voices.keys()].length) djPadTimer = setTimeout(djPadState, 150);
+}
+function djFxState() {
+  const v = djBus ? djBus.filterV : 0;
+  $('djFilterVal').textContent = Math.abs(v) < 0.03 ? 'ปกติ' : v < 0 ? 'ทึบ ' + Math.round(-v * 100) + '%' : 'บาง ' + Math.round(v * 100) + '%';
+  $('djEcho').classList.toggle('on', !!(djBus && djBus.echoOn));
+  $('djTalk').classList.toggle('on', !!(djBus && djBus.talkOn));
+  $('btnDj').classList.toggle('on', !!(djBus && (djBus.echoOn || djBus.talkOn || Math.abs(djBus.filterV) > 0.03)));
+}
+function customLabel(i) { const c = sampler.custom[i]; return c && c.name ? c.name : 'เสียงฉัน ' + (i + 1); }
+function renderDjPads() {
+  const box = $('djPads'); box.innerHTML = ''; djEls = {};
+  const all = FX_PADS.map(([id, th, en, col]) => ({ id, th, en, col })).concat(Array.from({ length: CUSTOM_SLOTS }, (_, i) => ({ id: 'my' + i, th: customLabel(i), en: sampler.custom[i] && sampler.custom[i].bytes ? 'MY SOUND' : '＋ เพิ่ม', col: '#8b93b8', custom: true, empty: !(sampler.custom[i] && sampler.custom[i].bytes) })));
+  all.forEach((p, k) => {
+    const b = document.createElement('button'); b.className = 'djpad' + (p.custom ? ' custom' : '') + (p.empty ? ' blank' : ''); b.style.setProperty('--pc', p.col);
+    b.innerHTML = '<i class="led"></i><b></b><small></small><kbd></kbd>';
+    b.querySelector('b').textContent = p.th; b.querySelector('small').textContent = p.en; b.querySelector('kbd').textContent = PAD_KEYS[k].toUpperCase();
+    let holdT = null, held = false;
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); held = false;
+      if (p.custom) holdT = setTimeout(() => { held = true; openDjEdit(+p.id.slice(2)); }, 550);
+      if (!p.custom || !p.empty) { b.dataset.fired = '1'; djDo({ p: p.id }); djFlash(b); } else b.dataset.fired = '';
+    });
+    const up = () => { clearTimeout(holdT); if (p.custom && p.empty && !held && b.dataset.fired === '') openDjEdit(+p.id.slice(2)); };
+    b.addEventListener('pointerup', up); b.addEventListener('pointerleave', () => clearTimeout(holdT));
+    b.addEventListener('contextmenu', (e) => { e.preventDefault(); if (p.custom) { clearTimeout(holdT); openDjEdit(+p.id.slice(2)); } });
+    djEls[p.id] = b; box.append(b);
+  });
+}
+function djFlash(b) { b.classList.remove('hit'); void b.offsetWidth; b.classList.add('hit'); setTimeout(djPadState, 30); }
+function openDj() {
+  djAttach(); sampler.ensure(); sampler.setVolume(settings.djVol);
+  $('djVol').value = settings.djVol; $('djToMaster').checked = settings.djToMaster; $('djLatch').checked = settings.djLatch;
+  $('djSendRow').hidden = !isCopy();
+  if (!djEls) renderDjPads();
+  djFxState(); djPadState();
+  $('djModal').hidden = false;
+}
+function djKey(e) {
+  if (e.key === 'Escape') { $('djModal').hidden = true; return; }
+  if (e.ctrlKey || e.metaKey || e.altKey || (/INPUT|SELECT|TEXTAREA/.test(document.activeElement && document.activeElement.tagName) && document.activeElement.type !== 'checkbox' && document.activeElement.type !== 'range')) return;
+  const k = PAD_KEYS.indexOf(e.key.toLowerCase());
+  if (k < 0 || e.repeat) return;
+  e.preventDefault();
+  const id = k < FX_PADS.length ? FX_PADS[k][0] : 'my' + (k - FX_PADS.length);
+  djDo({ p: id }); if (djEls && djEls[id]) djFlash(djEls[id]);
+}
+function djHold(btn, f) {
+  let on = false;
+  const set = (v) => { on = v; djDo({ f, on: v }); };
+  btn.addEventListener('pointerdown', (e) => { e.preventDefault(); if (settings.djLatch) set(!on); else set(true); });
+  const rel = () => { if (!settings.djLatch && on) set(false); };
+  btn.addEventListener('pointerup', rel); btn.addEventListener('pointercancel', rel); btn.addEventListener('pointerleave', rel);
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+function djInitUi() {
+  djHold($('djEcho'), 'echo'); djHold($('djTalk'), 'talk');
+  let ft = null;
+  $('djFilter').oninput = (e) => { const v = +e.target.value; clearTimeout(ft); ft = setTimeout(() => djDo({ f: 'filter', v: Math.abs(v) < 0.04 ? 0 : v }), isCopy() && settings.djToMaster ? 40 : 0); };
+  $('djFilter').ondblclick = () => { $('djFilter').value = 0; djDo({ f: 'filter', v: 0 }); };
+  $('djFilterReset').onclick = () => { $('djFilter').value = 0; djDo({ f: 'filter', v: 0 }); };
+  $('djVol').oninput = (e) => { settings.djVol = +e.target.value; LS.set('djVol', settings.djVol); sampler.setVolume(settings.djVol); };
+  $('djToMaster').onchange = (e) => { settings.djToMaster = e.target.checked; LS.set('djToMaster', settings.djToMaster); };
+  $('djLatch').onchange = (e) => { settings.djLatch = e.target.checked; LS.set('djLatch', settings.djLatch); if (!e.target.checked) { djDo({ f: 'echo', on: false }); djDo({ f: 'talk', on: false }); } };
+  // own sounds editor
+  $('djRec').onclick = () => djRecToggle();
+  $('djFileBtn').onclick = () => $('djFile').click();
+  $('djFile').onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    if (f.size > 5 * 1024 * 1024) { toast('ไฟล์ใหญ่เกิน 5 MB', { err: true }); return; }
+    djDraft.bytes = await f.arrayBuffer(); djDraft.type = f.type;
+    if (!$('djEditName').value) $('djEditName').value = f.name.replace(/\.[^.]+$/, '').slice(0, 14);
+    await djDraftCheck();
+  };
+  $('djTry').onclick = async () => { if (!djDraft.bytes) return; const c = { bytes: djDraft.bytes }; sampler.ensure(); await sampler.setCustom(99, c); sampler.stop('my99'); sampler.press('my99'); };
+  $('djClear').onclick = () => { djDraft.bytes = null; djDraft.dur = 0; $('djEditInfo').textContent = 'ลบเสียงแล้ว กด "บันทึก" เพื่อยืนยัน'; };
+  $('djSave').onclick = async () => {
+    const i = djDraft.i, name = $('djEditName').value.trim();
+    const c = djDraft.bytes ? { name, bytes: djDraft.bytes, type: djDraft.type || '' } : null;
+    await sampler.setCustom(i, c);
+    try { await djStore(i, c); } catch (e) { toast('บันทึกเสียงในเครื่องไม่ได้: ' + e.message, { err: true }); }
+    $('djEdit').hidden = true; renderDjPads(); djPadState();
+  };
+  djLoadCustom();
+}
+/* own sounds: kept in this device's IndexedDB */
+function djDb() {
+  return new Promise((res, rej) => { const r = indexedDB.open('karaoke-dj', 1); r.onupgradeneeded = () => r.result.createObjectStore('pads'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+}
+async function djStore(i, c) {
+  const db = await djDb();
+  await new Promise((res, rej) => { const tx = db.transaction('pads', 'readwrite'); if (c) tx.objectStore('pads').put({ name: c.name || '', bytes: c.bytes, type: c.type || '' }, i); else tx.objectStore('pads').delete(i); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+}
+async function djLoadCustom() {
+  try {
+    const db = await djDb();
+    const all = await new Promise((res) => { const out = []; const tx = db.transaction('pads'); const st = tx.objectStore('pads'); const rq = st.openCursor(); rq.onsuccess = () => { const c = rq.result; if (c) { out.push([c.key, c.value]); c.continue(); } else res(out); }; rq.onerror = () => res(out); });
+    for (const [i, c] of all) if (i < CUSTOM_SLOTS) sampler.setCustom(i, c);
+    if (djEls) renderDjPads();
+  } catch { }
+}
+const djDraft = { i: 0, bytes: null, type: '', dur: 0 };
+let djRecorder = null, djRecTimer = null;
+function openDjEdit(i) {
+  const c = sampler.custom[i];
+  Object.assign(djDraft, { i, bytes: c && c.bytes ? c.bytes : null, type: c ? c.type : '', dur: 0 });
+  $('djEditTitle').textContent = 'ปุ่ม ' + customLabel(i);
+  $('djEditName').value = c && c.name ? c.name : '';
+  $('djEditInfo').textContent = djDraft.bytes ? 'มีเสียงอยู่แล้ว อัดใหม่ หรือเลือกไฟล์ใหม่เพื่อเปลี่ยน' : 'อัดได้ยาวสุด 15 วินาที หรือเลือกไฟล์ MP3 / WAV / M4A (ไม่เกิน 5 MB) เสียงเก็บไว้ในเครื่องนี้';
+  $('djRecLbl').textContent = 'อัดเสียงจากไมค์';
+  $('djEdit').hidden = false;
+}
+async function djDraftCheck() {
+  try {
+    sampler.ensure();
+    const buf = await sampler.ctx.decodeAudioData(djDraft.bytes.slice(0));
+    djDraft.dur = buf.duration;
+    $('djEditInfo').textContent = `พร้อมใช้: ยาว ${buf.duration.toFixed(1)} วินาที` + (buf.duration > 20 ? ' (ยาวไปหน่อย แต่ใช้ได้)' : '');
+  } catch { djDraft.bytes = null; $('djEditInfo').textContent = 'เปิดไฟล์เสียงนี้ไม่ได้ ลองไฟล์ MP3 หรือ WAV'; }
+}
+async function djRecToggle() {
+  if (djRecorder) { djRecorder.stop(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+    const chunks = [];
+    const mr = new MediaRecorder(stream);
+    mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    mr.onstop = async () => {
+      clearInterval(djRecTimer); djRecorder = null; stream.getTracks().forEach((t) => t.stop());
+      $('djRecLbl').textContent = 'อัดเสียงใหม่'; $('djRec').classList.remove('rec');
+      const blob = new Blob(chunks, { type: mr.mimeType || 'audio/webm' });
+      djDraft.bytes = await blob.arrayBuffer(); djDraft.type = blob.type;
+      if (!$('djEditName').value) $('djEditName').value = 'เสียงอัด';
+      await djDraftCheck();
+    };
+    mr.start(); djRecorder = mr; $('djRec').classList.add('rec');
+    const t0 = Date.now();
+    djRecTimer = setInterval(() => { const s = (Date.now() - t0) / 1000; $('djRecLbl').textContent = `กำลังอัด ${s.toFixed(0)} วิ · กดเพื่อหยุด`; if (s >= 15) mr.stop(); }, 250);
+  } catch (e) { toast('เปิดไมค์ไม่ได้: ' + e.message, { err: true, ms: 5000 }); }
 }
