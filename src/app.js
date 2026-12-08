@@ -1,6 +1,6 @@
 import { DrumKit, PADS, KEYMAP } from './drums.js';
 import { buildKit } from './drumkit.js';
-import { Sampler, DjBus, FX_PADS, CUSTOM_SLOTS, PAD_KEYS } from './sampler.js';
+import { Sampler, DjBus, VoiceFx, VOICE_FX, FX_PADS, CUSTOM_SLOTS } from './sampler.js';
 const kit = new DrumKit();
 const sampler = new Sampler();
 let djBus = null;
@@ -20,7 +20,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '3.3.0';
+const APP_VERSION = '3.4.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -1339,7 +1339,7 @@ async function startRoom() {
     onOther: (e) => { if (e === 'pl') loadPlaylists(true); if (e === 'fav') loadFavs(true); },
     onCmdFailed: () => toast('ส่งคำสั่งถึงเครื่อง Master ไม่สำเร็จ กำลังเชื่อมต่อใหม่… ลองกดอีกครั้ง', { err: true, ms: 5000 }),
   });
-  window.__karaoke = { kit, sampler, get djBus() { return djBus; }, engine, stage, followTime, get library() { return library; }, get medley() { return medley; }, room, act, snapshot, get queue() { return queue; }, get follow() { return follow; }, get current() { return current; }, log: [] };
+  window.__karaoke = { kit, sampler, get djBus() { return djBus; }, get voiceFx() { return voiceFx; }, engine, stage, followTime, get library() { return library; }, get medley() { return medley; }, room, act, snapshot, get queue() { return queue; }, get follow() { return follow; }, get current() { return current; }, log: [] };
   renderRoom();
   try { await room.start(); }
   catch (e) { toast('ระบบห้องใช้ไม่ได้ตอนนี้ – ใช้งานเครื่องเดียวได้ตามปกติ (' + e.message + ')', { err: true, ms: 7000 }); }
@@ -1373,6 +1373,7 @@ async function toggleMic(force) {
     catch (e) { toast('เปิดไมค์ไม่ได้: ' + e.message, { err: true }); micOn = false; }
   } else { engine.disableMic(); micOn = false; }
   $('btnMic').classList.toggle('on', micOn);
+  const pw = document.getElementById('scPower'); if (pw) pw.classList.toggle('on', micOn);
 }
 async function toggleRecord() {
   if (engine.recording) return finishRecording();
@@ -2416,11 +2417,14 @@ async function addUpload() {
 }
 
 
-/* ---------------- DJ mixer: sampler pads + live effects on the music ---------------- */
+/* ---------------- DJ sound card: knobs, voice effects, sound-effect buttons ---------------- */
+const SC_KEYS = ['1', '2', '3', '4', '5', '6', 'q', 'w', 'e', 'r', 't', 'y', 'a', 's', 'd', 'f', 'g', 'h', 'z', 'x', 'c', 'v', 'b', 'n'];
+let voiceFx = null, voiceMode = '', djEchoOn = false, djFilterV = 0;
 function djAttach() {
   if (!engine || !engine.ctx) return;
   if (sampler.ctx !== engine.ctx) sampler.attach(engine.ctx, [engine.ctx.destination, engine.recordDest].filter(Boolean));
   if (!djBus && engine.eqOut) { try { djBus = new DjBus(engine); } catch (e) { console.error('dj bus', e); } }
+  if (!voiceFx && engine.micIn) { try { voiceFx = new VoiceFx(engine); } catch (e) { console.error('voice fx', e); } }
 }
 function echoBeat() {
   // dotted-eighth echo that follows the song's tempo (MIDI); 0.375 s otherwise
@@ -2428,89 +2432,162 @@ function echoBeat() {
   try { if (s && s.tempoAt) { const bpm = s.tempoAt(engine.time || 0) * (engine.rate || 1); if (bpm > 40 && bpm < 240) return Math.min(1.5, (60 / bpm) * 0.75); } } catch { }
   return 0.375;
 }
+function stopAllSfx() { for (const id of [...sampler.voices.keys()]) sampler.stop(id, 0.25); }
 function djLocal(a) {
   djAttach();
-  if (a.p) { const r = sampler.press(a.p); if (r === 'empty') toast('ปุ่มนี้ยังไม่มีเสียง กดค้างเพื่ออัดเสียงหรือเลือกไฟล์', { ms: 2500 }); djPadState(); return; }
+  if (a.p) {
+    if (a.p === 'stopall') { stopAllSfx(); djPadState(); return; }
+    const r = sampler.press(a.p); if (r === 'empty') toast('ปุ่มนี้ยังไม่มีเสียง กดค้างเพื่ออัดเสียงหรือเลือกไฟล์', { ms: 2500 }); djPadState(); return;
+  }
+  if (a.f === 'voice') {
+    voiceMode = a.id || '';
+    const ok = voiceFx ? voiceFx.set(voiceMode) : false;
+    if (djBus) djBus.setTalk(voiceMode === 'duck');
+    if (voiceMode && !ok) toast('เครื่องนี้ใช้เอฟเฟกต์เสียงนี้ไม่ได้', { ms: 2500 });
+    if (voiceMode && !micOn && !isCopy()) toast('เปิดไมค์ก่อนจึงจะได้ยินเอฟเฟกต์เสียง (ปุ่ม MIC POWER)', { ms: 3000 });
+    djVoiceState(); return;
+  }
+  if (a.f === 'k') { const k = SC_KNOBS[a.k]; if (k && k.apply) k.apply(+a.v); scKnobRefresh(a.k); return; }
   if (!djBus) return;
-  if (a.f === 'filter') djBus.setFilter(+a.v || 0);
-  else if (a.f === 'echo') djBus.setEcho(!!a.on, echoBeat());
+  if (a.f === 'filter') { djFilterV = +a.v || 0; djBus.setFilter(djFilterV); }
+  else if (a.f === 'echo') { djEchoOn = !!a.on; djBus.setEcho(djEchoOn, echoBeat()); }
   else if (a.f === 'talk') djBus.setTalk(!!a.on);
   djFxState();
 }
 function djDo(a) {
   const custom = a.p && a.p.startsWith('my');
-  if (isCopy() && settings.djToMaster && room && !custom) room.send('dj', a);
-  else djLocal(a);
+  if (isCopy() && settings.djToMaster && room && !custom) {
+    room.send('dj', a);
+    if (a.f === 'voice') { voiceMode = a.id || ''; djVoiceState(); }
+    if (a.f === 'filter') djFilterV = +a.v || 0;
+    if (a.f === 'echo') { djEchoOn = !!a.on; djFxState(); }
+  } else djLocal(a);
 }
+/* knobs: each one drives an existing setting, so the other screens stay in step */
+const pct = (v) => Math.round(v * 100) + '%';
+const db = (v) => (v > 0.4 ? '+' : '') + Math.round(v) + ' dB';
+const SC_KNOBS = {
+  mic: { th: 'ไมค์', en: 'MIC', min: 0, max: 1.5, def: 0.8, get: () => settings.micVol, apply: (v) => { $('micVol').value = Math.round(v * 100); $('micVol').dispatchEvent(new Event('input')); }, fmt: pct, remote: true },
+  echo: { th: 'เอคโค่ไมค์', en: 'ECHO', min: 0, max: 1, def: 0.3, get: () => settings.echo, apply: (v) => { $('echo2').value = Math.round(v * 100); $('echo2').dispatchEvent(new Event('input')); }, fmt: pct, remote: true },
+  treble: { th: 'เสียงแหลม', en: 'TREBLE', min: -12, max: 12, def: 0, bi: true, get: () => fx.micHigh || 0, apply: (v) => changeFx({ micHigh: Math.round(v * 2) / 2 }), fmt: db },
+  bass: { th: 'เสียงทุ้ม', en: 'BASS', min: -12, max: 12, def: 0, bi: true, get: () => fx.micLow || 0, apply: (v) => changeFx({ micLow: Math.round(v * 2) / 2 }), fmt: db },
+  filter: { th: 'ฟิลเตอร์เพลง', en: 'FILTER', min: -1, max: 1, def: 0, bi: true, get: () => djFilterV, set: (v) => djDo({ f: 'filter', v: Math.abs(v) < 0.05 ? 0 : v }), fmt: (v) => (Math.abs(v) < 0.05 ? 'ปกติ' : v < 0 ? 'ทึบ' : 'บาง') },
+  music: { th: 'เพลง', en: 'MUSIC', min: 0, max: 1, def: 0.8, get: () => (isCopy() && remoteVol != null ? remoteVol : settings.musicVol), set: (v) => setMaster(v), fmt: pct },
+  sfx: { th: 'เอฟเฟกต์', en: 'SFX', min: 0, max: 1.5, def: 0.8, get: () => settings.djVol, set: (v) => { settings.djVol = v; LS.set('djVol', v); sampler.setVolume(v); }, fmt: pct },
+};
+function scSet(k, v) {
+  const K = SC_KNOBS[k];
+  if (K.set) K.set(v);
+  else if (K.remote || k === 'treble' || k === 'bass') djDo({ f: 'k', k, v });
+}
+const knobEls = {};
+function buildKnob(el) {
+  const k = el.dataset.k, K = SC_KNOBS[k], N = 31;
+  el.innerHTML = `<div class="kwrap"><svg viewBox="0 0 100 100" class="kring">${Array.from({ length: N }, (_, i) => { const a = (-135 + (270 * i) / (N - 1)) * Math.PI / 180; return `<circle cx="${50 + 46 * Math.sin(a)}" cy="${50 - 46 * Math.cos(a)}" r="2.1"/>`; }).join('')}</svg><div class="kcap"><i></i></div></div><div class="kname"><b>${K.en}</b><small>${K.th}</small></div><div class="kval"></div>`;
+  const dots = [...el.querySelectorAll('circle')];
+  knobEls[k] = { el, dots, cap: el.querySelector('.kcap'), val: el.querySelector('.kval'), v: K.get() };
+  let start = null, raf = 0, pending = null;
+  const push = (v) => { pending = v; if (!raf) raf = requestAnimationFrame(() => { raf = 0; scSet(k, pending); }); };
+  const setNorm = (n) => { n = Math.max(0, Math.min(1, n)); let v = K.min + (K.max - K.min) * n; if (K.bi && Math.abs(n - 0.5) < 0.025) v = (K.min + K.max) / 2; knobEls[k].v = v; drawKnobSc(k); push(v); };
+  const norm = () => (knobEls[k].v - K.min) / (K.max - K.min);
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); start = { y: e.clientY, x: e.clientX, n: norm() }; el.classList.add('turning'); });
+  el.addEventListener('pointermove', (e) => { if (!start) return; const d = (start.y - e.clientY + (e.clientX - start.x) * 0.5) / (el.classList.contains('big') ? 220 : 170); setNorm(start.n + d); });
+  const end = () => { start = null; el.classList.remove('turning'); };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  el.addEventListener('dblclick', () => setNorm((K.def - K.min) / (K.max - K.min)));
+  el.addEventListener('wheel', (e) => { e.preventDefault(); setNorm(norm() - Math.sign(e.deltaY) * 0.04); }, { passive: false });
+  drawKnobSc(k);
+}
+function drawKnobSc(k) {
+  const K = SC_KNOBS[k], o = knobEls[k]; if (!o) return;
+  const n = Math.max(0, Math.min(1, (o.v - K.min) / (K.max - K.min))), N = o.dots.length;
+  o.cap.style.transform = `rotate(${-135 + 270 * n}deg)`;
+  const lit = Math.round(n * (N - 1)), mid = (N - 1) / 2;
+  o.dots.forEach((d, i) => d.classList.toggle('on', K.bi ? (lit >= mid ? i >= mid && i <= lit : i <= mid && i >= lit) : i <= lit && n > 0.005));
+  o.val.textContent = K.fmt(o.v);
+}
+function scKnobRefresh(k) { for (const key of k ? [k] : Object.keys(knobEls)) { if (!knobEls[key]) continue; knobEls[key].v = SC_KNOBS[key].get(); drawKnobSc(key); } }
+
 let djEls = null, djPadTimer = null;
 function djPadState() {
   if (!djEls) return;
-  for (const [id, el] of Object.entries(djEls)) el.classList.toggle('playing', sampler.isPlaying(id));
+  for (const [id, el] of Object.entries(djEls)) if (id !== 'echo' && id !== 'stopall') el.classList.toggle('playing', sampler.isPlaying(id));
   clearTimeout(djPadTimer);
   if ([...sampler.voices.keys()].length) djPadTimer = setTimeout(djPadState, 150);
 }
 function djFxState() {
-  const v = djBus ? djBus.filterV : 0;
-  $('djFilterVal').textContent = Math.abs(v) < 0.03 ? 'ปกติ' : v < 0 ? 'ทึบ ' + Math.round(-v * 100) + '%' : 'บาง ' + Math.round(v * 100) + '%';
-  $('djEcho').classList.toggle('on', !!(djBus && djBus.echoOn));
-  $('djTalk').classList.toggle('on', !!(djBus && djBus.talkOn));
-  $('btnDj').classList.toggle('on', !!(djBus && (djBus.echoOn || djBus.talkOn || Math.abs(djBus.filterV) > 0.03)));
+  if (djEls && djEls.echo) djEls.echo.classList.toggle('playing', djEchoOn);
+  $('btnDj').classList.toggle('on', !!(voiceMode || djEchoOn || Math.abs(djFilterV) > 0.03));
+}
+function djVoiceState() {
+  for (const b of $('scVoice').children) b.classList.toggle('playing', b.dataset.id === voiceMode);
+  $('scPower').classList.toggle('on', micOn); djFxState();
 }
 function customLabel(i) { const c = sampler.custom[i]; return c && c.name ? c.name : 'เสียงฉัน ' + (i + 1); }
+function scKey(label, sub, col, kb) {
+  const b = document.createElement('button'); b.className = 'sckey'; if (col) b.style.setProperty('--pc', col);
+  b.innerHTML = '<span class="cap"><i class="led"></i><kbd></kbd></span><b></b><small></small>';
+  b.querySelector('b').textContent = label; b.querySelector('small').textContent = sub || ''; b.querySelector('kbd').textContent = (kb || '').toUpperCase();
+  return b;
+}
 function renderDjPads() {
+  // red row: voice effects
+  const vbox = $('scVoice'); vbox.innerHTML = '';
+  VOICE_FX.forEach(([id, th, en], k) => {
+    const b = scKey(th, en, '#ff3b3b', SC_KEYS[k]); b.classList.add('red'); b.dataset.id = id;
+    b.addEventListener('pointerdown', (e) => { e.preventDefault(); djDo({ f: 'voice', id: voiceMode === id ? '' : id }); djFlash(b); });
+    vbox.append(b);
+  });
+  // black rows: sound effects, own sounds, music echo, stop all
   const box = $('djPads'); box.innerHTML = ''; djEls = {};
-  const all = FX_PADS.map(([id, th, en, col]) => ({ id, th, en, col })).concat(Array.from({ length: CUSTOM_SLOTS }, (_, i) => ({ id: 'my' + i, th: customLabel(i), en: sampler.custom[i] && sampler.custom[i].bytes ? 'MY SOUND' : '＋ เพิ่ม', col: '#8b93b8', custom: true, empty: !(sampler.custom[i] && sampler.custom[i].bytes) })));
+  const all = FX_PADS.map(([id, th, en, col]) => ({ id, th, en, col }))
+    .concat(Array.from({ length: CUSTOM_SLOTS }, (_, i) => ({ id: 'my' + i, th: customLabel(i), en: sampler.custom[i] && sampler.custom[i].bytes ? 'MY SOUND' : '＋ เพิ่มเสียง', col: '#9aa3c7', custom: true, empty: !(sampler.custom[i] && sampler.custom[i].bytes) })))
+    .concat([{ id: 'echo', th: 'เอคโค่เพลง', en: 'MUSIC ECHO', col: '#22e3ff', hold: true }, { id: 'stopall', th: 'หยุดเสียง', en: 'STOP ALL', col: '#ffffff' }]);
   all.forEach((p, k) => {
-    const b = document.createElement('button'); b.className = 'djpad' + (p.custom ? ' custom' : '') + (p.empty ? ' blank' : ''); b.style.setProperty('--pc', p.col);
-    b.innerHTML = '<i class="led"></i><b></b><small></small><kbd></kbd>';
-    b.querySelector('b').textContent = p.th; b.querySelector('small').textContent = p.en; b.querySelector('kbd').textContent = PAD_KEYS[k].toUpperCase();
-    let holdT = null, held = false;
-    b.addEventListener('pointerdown', (e) => {
-      e.preventDefault(); held = false;
-      if (p.custom) holdT = setTimeout(() => { held = true; openDjEdit(+p.id.slice(2)); }, 550);
-      if (!p.custom || !p.empty) { b.dataset.fired = '1'; djDo({ p: p.id }); djFlash(b); } else b.dataset.fired = '';
-    });
-    const up = () => { clearTimeout(holdT); if (p.custom && p.empty && !held && b.dataset.fired === '') openDjEdit(+p.id.slice(2)); };
-    b.addEventListener('pointerup', up); b.addEventListener('pointerleave', () => clearTimeout(holdT));
-    b.addEventListener('contextmenu', (e) => { e.preventDefault(); if (p.custom) { clearTimeout(holdT); openDjEdit(+p.id.slice(2)); } });
+    const b = scKey(p.th, p.en, p.col, SC_KEYS[k + 6]); if (p.empty) b.classList.add('blank');
+    if (p.hold) {
+      let on = false;
+      const set = (v) => { on = v; djDo({ f: 'echo', on: v }); };
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); set(settings.djLatch ? !on : true); djFlash(b); });
+      const rel = () => { if (!settings.djLatch && on) set(false); };
+      b.addEventListener('pointerup', rel); b.addEventListener('pointercancel', rel); b.addEventListener('pointerleave', rel);
+    } else {
+      let holdT = null, held = false;
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); held = false;
+        if (p.custom) holdT = setTimeout(() => { held = true; openDjEdit(+p.id.slice(2)); }, 550);
+        if (!p.custom || !p.empty) { b.dataset.fired = '1'; djDo({ p: p.id }); djFlash(b); } else b.dataset.fired = '';
+      });
+      b.addEventListener('pointerup', () => { clearTimeout(holdT); if (p.custom && p.empty && !held && b.dataset.fired === '') openDjEdit(+p.id.slice(2)); });
+      b.addEventListener('pointerleave', () => clearTimeout(holdT));
+      b.addEventListener('contextmenu', (e) => { e.preventDefault(); if (p.custom) { clearTimeout(holdT); openDjEdit(+p.id.slice(2)); } });
+    }
     djEls[p.id] = b; box.append(b);
   });
+  djVoiceState(); djFxState();
 }
 function djFlash(b) { b.classList.remove('hit'); void b.offsetWidth; b.classList.add('hit'); setTimeout(djPadState, 30); }
 function openDj() {
   djAttach(); sampler.ensure(); sampler.setVolume(settings.djVol);
-  $('djVol').value = settings.djVol; $('djToMaster').checked = settings.djToMaster; $('djLatch').checked = settings.djLatch;
+  $('djToMaster').checked = settings.djToMaster; $('djLatch').checked = settings.djLatch;
   $('djSendRow').hidden = !isCopy();
-  if (!djEls) renderDjPads();
-  djFxState(); djPadState();
+  if (!djEls) { renderDjPads(); for (const el of document.querySelectorAll('#djModal .scknob')) buildKnob(el); }
+  scKnobRefresh(); djVoiceState(); djPadState();
   $('djModal').hidden = false;
 }
 function djKey(e) {
   if (e.key === 'Escape') { $('djModal').hidden = true; return; }
   if (e.ctrlKey || e.metaKey || e.altKey || (/INPUT|SELECT|TEXTAREA/.test(document.activeElement && document.activeElement.tagName) && document.activeElement.type !== 'checkbox' && document.activeElement.type !== 'range')) return;
-  const k = PAD_KEYS.indexOf(e.key.toLowerCase());
+  const k = SC_KEYS.indexOf(e.key.toLowerCase());
   if (k < 0 || e.repeat) return;
   e.preventDefault();
-  const id = k < FX_PADS.length ? FX_PADS[k][0] : 'my' + (k - FX_PADS.length);
-  djDo({ p: id }); if (djEls && djEls[id]) djFlash(djEls[id]);
-}
-function djHold(btn, f) {
-  let on = false;
-  const set = (v) => { on = v; djDo({ f, on: v }); };
-  btn.addEventListener('pointerdown', (e) => { e.preventDefault(); if (settings.djLatch) set(!on); else set(true); });
-  const rel = () => { if (!settings.djLatch && on) set(false); };
-  btn.addEventListener('pointerup', rel); btn.addEventListener('pointercancel', rel); btn.addEventListener('pointerleave', rel);
-  btn.addEventListener('contextmenu', (e) => e.preventDefault());
+  const b = k < 6 ? $('scVoice').children[k] : $('djPads').children[k - 6];
+  if (b) b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), setTimeout(() => b.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })), 120);
 }
 function djInitUi() {
-  djHold($('djEcho'), 'echo'); djHold($('djTalk'), 'talk');
-  let ft = null;
-  $('djFilter').oninput = (e) => { const v = +e.target.value; clearTimeout(ft); ft = setTimeout(() => djDo({ f: 'filter', v: Math.abs(v) < 0.04 ? 0 : v }), isCopy() && settings.djToMaster ? 40 : 0); };
-  $('djFilter').ondblclick = () => { $('djFilter').value = 0; djDo({ f: 'filter', v: 0 }); };
-  $('djFilterReset').onclick = () => { $('djFilter').value = 0; djDo({ f: 'filter', v: 0 }); };
-  $('djVol').oninput = (e) => { settings.djVol = +e.target.value; LS.set('djVol', settings.djVol); sampler.setVolume(settings.djVol); };
+  $('scPower').onclick = async () => { if (isCopy()) return toast('ไมค์ใช้ได้ที่เครื่อง Master', { ms: 2500 }); await toggleMic(); djVoiceState(); };
   $('djToMaster').onchange = (e) => { settings.djToMaster = e.target.checked; LS.set('djToMaster', settings.djToMaster); };
-  $('djLatch').onchange = (e) => { settings.djLatch = e.target.checked; LS.set('djLatch', settings.djLatch); if (!e.target.checked) { djDo({ f: 'echo', on: false }); djDo({ f: 'talk', on: false }); } };
+  $('djLatch').onchange = (e) => { settings.djLatch = e.target.checked; LS.set('djLatch', settings.djLatch); if (!e.target.checked && djEchoOn) djDo({ f: 'echo', on: false }); };
   // own sounds editor
   $('djRec').onclick = () => djRecToggle();
   $('djFileBtn').onclick = () => $('djFile').click();

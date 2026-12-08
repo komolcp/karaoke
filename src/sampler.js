@@ -229,3 +229,77 @@ export class DjBus {
   }
   setTalk(on) { this.talkOn = on; this.duck.gain.setTargetAtTime(on ? 0.25 : 1, this.ctx.currentTime, on ? 0.06 : 0.25); }
 }
+
+/* ---------- voice effects on the singing mic (like a live sound card) ---------- */
+import { SoundTouchNode } from '@soundtouchjs/audio-worklet';
+export const VOICE_FX = [
+  // [id, Thai, English]
+  ['robot', 'หุ่นยนต์', 'ELECTRO'],
+  ['giant', 'เสียงยักษ์', 'PITCH ▼'],
+  ['kid', 'เสียงเด็ก', 'PITCH ▲'],
+  ['wave', 'เสียงสั่น', 'SHOCK-WAVE'],
+  ['mc', 'พิธีกร', 'MC'],
+  ['duck', 'ลดเพลงพูด', 'TALK-OVER'],
+];
+export class VoiceFx {
+  /** sits between the mic input and the mic EQ: micIn -> [effect] -> EQ -> volume -> echo/reverb */
+  constructor(engine) {
+    const ctx = engine.ctx; this.ctx = ctx; this.engine = engine;
+    this.in = ctx.createGain(); this.out = ctx.createGain();
+    engine.micIn.disconnect(); engine.micIn.connect(this.in); this.out.connect(engine.micLow);
+    this.in.connect(this.out);
+    this.mode = ''; this.nodes = [];
+  }
+  clear() {
+    for (const n of this.nodes) { try { n.disconnect(); } catch { } try { n.stop && n.stop(); } catch { } }
+    this.nodes = [];
+    try { this.in.disconnect(); } catch { }
+  }
+  n(node) { this.nodes.push(node); return node; }
+  set(mode) {
+    const ctx = this.ctx;
+    this.clear(); this.mode = mode || '';
+    const dry = () => this.in.connect(this.out);
+    if (!mode || mode === 'duck') { // talk-over keeps the voice natural, a little firmer
+      if (mode === 'duck') { const c = this.n(ctx.createDynamicsCompressor()); c.threshold.value = -26; c.ratio.value = 3; this.in.connect(c); c.connect(this.out); }
+      else dry();
+      return true;
+    }
+    if (mode === 'robot') {
+      const rm = this.n(ctx.createGain()); rm.gain.value = 0;
+      const osc = this.n(ctx.createOscillator()); osc.frequency.value = 52; osc.start(); osc.connect(rm.gain);
+      const d = this.n(ctx.createDelay(0.05)); d.delayTime.value = 0.011; const fb = this.n(ctx.createGain()); fb.gain.value = 0.55;
+      const mix = this.n(ctx.createGain()); mix.gain.value = 1.6;
+      this.in.connect(rm); rm.connect(d); d.connect(fb); fb.connect(d); rm.connect(mix); d.connect(mix); mix.connect(this.out);
+      return true;
+    }
+    if (mode === 'giant' || mode === 'kid') {
+      if (!this.engine.stReady) { dry(); return false; }
+      const st = this.n(new SoundTouchNode({ context: ctx })); st.pitchSemitones.value = mode === 'giant' ? -6 : 7; st.playbackRate.value = 1;
+      const tone = this.n(ctx.createBiquadFilter()); tone.type = mode === 'giant' ? 'lowshelf' : 'highshelf'; tone.frequency.value = mode === 'giant' ? 250 : 3500; tone.gain.value = 4;
+      this.in.connect(st); st.connect(tone); tone.connect(this.out);
+      return true;
+    }
+    if (mode === 'wave') {
+      // deep tremolo + vibrato: the voice shakes like a shock wave
+      const trem = this.n(ctx.createGain()); trem.gain.value = 0.55;
+      const lfo = this.n(ctx.createOscillator()); lfo.frequency.value = 7.5; lfo.start();
+      const dep = this.n(ctx.createGain()); dep.gain.value = 0.45; lfo.connect(dep); dep.connect(trem.gain);
+      const d = this.n(ctx.createDelay(0.05)); d.delayTime.value = 0.008;
+      const vdep = this.n(ctx.createGain()); vdep.gain.value = 0.004; lfo.connect(vdep); vdep.connect(d.delayTime);
+      this.in.connect(d); d.connect(trem); trem.connect(this.out);
+      return true;
+    }
+    if (mode === 'mc') {
+      // radio-presenter voice: tight compression, chest + presence boost
+      const hp = this.n(ctx.createBiquadFilter()); hp.type = 'highpass'; hp.frequency.value = 90;
+      const lo = this.n(ctx.createBiquadFilter()); lo.type = 'lowshelf'; lo.frequency.value = 160; lo.gain.value = 4;
+      const pr = this.n(ctx.createBiquadFilter()); pr.type = 'peaking'; pr.frequency.value = 3200; pr.Q.value = 1; pr.gain.value = 5;
+      const c = this.n(ctx.createDynamicsCompressor()); c.threshold.value = -30; c.ratio.value = 6; c.attack.value = 0.003; c.release.value = 0.15;
+      const mk = this.n(ctx.createGain()); mk.gain.value = 1.5;
+      this.in.connect(hp); hp.connect(lo); lo.connect(pr); pr.connect(c); c.connect(mk); mk.connect(this.out);
+      return true;
+    }
+    dry(); return false;
+  }
+}

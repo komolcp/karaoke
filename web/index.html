@@ -411,24 +411,33 @@
 </div>
 <div class="modal" id="djModal" hidden>
   <div class="sheet dj-sheet">
-    <div class="sheet-head"><h2><i data-i="disc-3"></i> DJ Mixer</h2><button class="x" data-close><i data-i="x"></i></button></div>
+    <div class="sheet-head"><h2><i data-i="disc-3"></i> DJ Sound Card</h2><button class="x" data-close><i data-i="x"></i></button></div>
     <div class="sheet-body">
-      <div class="dj-top">
-        <div class="dj-filter">
-          <div class="dj-lbl">ฟิลเตอร์เพลง <small id="djFilterVal">ปกติ</small></div>
-          <input type="range" id="djFilter" min="-1" max="1" step="0.01" value="0">
-          <div class="dj-scale"><span>◀ ทึบ (เบสล้วน)</span><button id="djFilterReset" class="link">ปกติ</button><span>บาง (แหลม) ▶</span></div>
+      <div class="scard">
+        <i class="screw s1"></i><i class="screw s2"></i><i class="screw s3"></i><i class="screw s4"></i>
+        <div class="sc-head">
+          <div class="sc-brand"><b>KOMOL</b> <span>LIVE SOUND CARD</span></div>
+          <button class="sc-power" id="scPower" title="เปิด/ปิดไมค์"><i></i><span>MIC POWER</span></button>
         </div>
-        <button id="djEcho" class="dj-hold"><i data-i="audio-waveform"></i><b>เอคโค่</b><small>กดค้าง</small></button>
-        <button id="djTalk" class="dj-hold"><i data-i="megaphone"></i><b>ลดเพลงพูด</b><small>กดค้าง</small></button>
-        <div class="dj-side">
-          <label class="dvol"><i data-i="volume-2"></i> <input type="range" id="djVol" min="0" max="1.5" step="0.05"></label>
-          <label><input type="checkbox" id="djLatch"> แตะครั้งเดียวค้างไว้</label>
+        <div class="sc-knobs">
+          <div class="scknob big" data-k="mic"></div>
+          <div class="scknob big" data-k="echo"></div>
+          <div class="sc-small">
+            <div class="scknob" data-k="treble"></div>
+            <div class="scknob" data-k="bass"></div>
+            <div class="scknob" data-k="filter"></div>
+            <div class="scknob" data-k="music"></div>
+            <div class="scknob" data-k="sfx"></div>
+          </div>
+        </div>
+        <div class="sc-btns" id="scVoice"></div>
+        <div class="sc-btns" id="djPads"></div>
+        <div class="sc-foot">
+          <label><input type="checkbox" id="djLatch"> เอคโค่เพลง: แตะครั้งเดียวค้างไว้</label>
           <label id="djSendRow"><input type="checkbox" id="djToMaster"> ส่งไปดังที่เครื่อง Master</label>
+          <span class="sc-hint" id="djHint">หมุนปุ่มโดยลากขึ้น-ลง (ดับเบิลคลิก = ค่าเริ่มต้น) · ปุ่ม "เสียงฉัน" กดค้างเพื่ออัด/เลือกเสียง · คีย์ 1-6 Q-Y A-H Z-N</span>
         </div>
       </div>
-      <div class="dj-pads" id="djPads"></div>
-      <p class="hint" id="djHint">แตะแป้นเพื่อเล่น แตะซ้ำเพื่อหยุด · แป้น "เสียงของฉัน" กดค้าง (หรือคลิกขวา) เพื่ออัดเสียงจากไมค์หรือเลือกไฟล์เสียง · คอมกดคีย์ 1-4 Q-R A-F Z-V</p>
     </div>
   </div>
 </div>
