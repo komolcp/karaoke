@@ -20,7 +20,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '3.4.0';
+const APP_VERSION = '3.5.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -192,21 +192,33 @@ async function rescan() {
   if (!be) return;
   $('scanStatus').textContent = 'กำลังสแกน Google Drive…';
   $('btnEmptyScan').disabled = true;
+  const n0 = library.length;
+  const job = jobStart('อัปเดตรายชื่อเพลง', ['ตรวจโฟลเดอร์ใน Drive', 'อ่านชื่อเพลงใหม่', 'โหลดรายชื่อเพลง']);
   try {
     let r;
-    for (const b of allBe()) {
-    const tag = extraBe.length ? `[${b.extra ? b.name : 'คลังหลัก'}] ` : '';
+    const libs = allBe();
+    for (const [li, b] of libs.entries()) {
+    const tag = libs.length > 1 ? `[${b.extra ? b.name : 'คลังหลัก'}] ` : '';
+    job.step(0);
     r = await b.scan((p) => {
       $('scanStatus').textContent = tag + (p.busy ? 'มีเครื่องอื่นกำลังสแกนอยู่ รอสักครู่…'
         : p.reading ? `กำลังอ่านข้อมูลเพลง… เหลือ ${(p.pending || 0).toLocaleString()} จาก ${(p.total || 0).toLocaleString()} ไฟล์ (เปิดหน้านี้ไว้จนเสร็จ)`
         : `กำลังตรวจโฟลเดอร์… ${(p.visited || 0).toLocaleString()} โฟลเดอร์ · ข้ามที่ไม่เปลี่ยน ${(p.skipped || 0).toLocaleString()} · มีเปลี่ยน ${(p.changed || 0).toLocaleString()}`);
+      if (p.busy) job.set({ pct: null, text: tag + 'มีเครื่องอื่นกำลังสแกนอยู่ รอสักครู่…' });
+      else if (p.reading) {
+        job.step(1);
+        const tot = p.total || 0, left = p.pending || 0;
+        job.set({ pct: tot ? (tot - left) / tot : null, text: `${tag}อ่านชื่อเพลงแล้ว ${(tot - left).toLocaleString()} จาก ${tot.toLocaleString()} ไฟล์`, sub: 'เปิดหน้านี้ไว้จนเสร็จ' + eta(job, tot ? (tot - left) / tot : 0) });
+      } else job.set({ pct: null, text: `${tag}ตรวจแล้ว ${(p.visited || 0).toLocaleString()} โฟลเดอร์`, sub: `ข้ามที่ไม่เปลี่ยน ${(p.skipped || 0).toLocaleString()} · มีเปลี่ยน ${(p.changed || 0).toLocaleString()}` + (libs.length > 1 ? ` · คลัง ${li + 1}/${libs.length}` : '') });
     }, async () => { await loadLibrary(true); }); // new songs show up (by file name) before their details are read
     }
+    job.step(2); job.set({ pct: null, text: 'กำลังโหลดรายชื่อเพลงล่าสุด…', sub: '' });
     await loadLibrary(true);
-    toast(`อัปเดตแล้ว พบเพลง ${library.length.toLocaleString()} เพลง · ตรวจ ${r.visited.toLocaleString()} โฟลเดอร์ (ข้าม ${r.skipped.toLocaleString()} ที่ไม่เปลี่ยน)`, { ms: 7000 });
+    const diff = library.length - n0;
+    job.done(`เสร็จแล้ว · มีเพลง ${library.length.toLocaleString()} เพลง` + (diff > 0 ? ` (เพิ่มขึ้น ${diff.toLocaleString()})` : ''), `ตรวจ ${r.visited.toLocaleString()} โฟลเดอร์ · ข้าม ${r.skipped.toLocaleString()} ที่ไม่เปลี่ยน`);
     return r;
   } catch (e) {
-    toast('สแกนไม่สำเร็จ: ' + e.message, { err: true, ms: 7000 });
+    job.fail('สแกนไม่สำเร็จ', e.message);
   } finally {
     $('scanStatus').textContent = ''; $('btnEmptyScan').disabled = false;
   }
@@ -1357,7 +1369,7 @@ async function keepAwake(on) {
 /* keep the screen on while it matters: playing, following a playing Master, or in a room with other devices
    (an iPad that dims and locks stops the page, drops out of the room and the others wait for it) */
 function wantAwake() {
-  if (isCopy()) return true;
+  if (isCopy() || jobActive) return true;
   if (engine.kind && !engine.paused) return true;
   return !!(room && room.members && room.members.length > 1);
 }
@@ -2354,19 +2366,25 @@ function openAdd() {
 async function addPicked(files) {
   const say = (t) => ($('addStatus').textContent = t);
   $('addResult').hidden = true; addState = null;
+  const job = jobStart('เปิดชุดเพลงใหม่', ['เปิด / แตกไฟล์', 'อ่านชื่อเพลง', 'ตรวจเพลงซ้ำกับคลัง']);
   try {
     say('กำลังเปิดไฟล์…');
-    const { entries, packName } = await readPicked(files, say);
+    job.step(0); job.set({ pct: null, text: 'กำลังเปิดไฟล์…' });
+    const { entries, packName } = await readPicked(files, (p) => { say(`กำลังแตกไฟล์ ${p.name}…`); job.set({ pct: null, text: `กำลังแตกไฟล์ ${p.name}`, sub: mb(p.size) + ' · ไฟล์ใหญ่อาจใช้เวลาสักครู่' }); });
     if (!entries.length) throw new Error('ไม่พบไฟล์เพลงที่รองรับ (EMK, MID+LYR, KAR, MP3, MP4 …)');
-    const songs = await buildSongs(entries, say);
+    job.step(1);
+    const songs = await buildSongs(entries, (p) => { say(`กำลังอ่านข้อมูลเพลง ${p.i} / ${p.n}`); job.set({ pct: p.i / p.n, text: `อ่านชื่อเพลง ${p.i.toLocaleString()} / ${p.n.toLocaleString()}`, sub: p.title }); });
     if (!songs.length) throw new Error('ไม่พบไฟล์เพลงหลัก (มีแต่ไฟล์เนื้อร้อง/เคอร์เซอร์)');
+    job.step(2); job.set({ pct: null, text: `เทียบกับคลัง ${library.length.toLocaleString()} เพลง…`, sub: '' }); await new Promise((r) => setTimeout(r, 30));
     checkDuplicates(songs, library);
+    const nNew = songs.filter((x) => x.on).length;
+    job.done(`พบ ${songs.length.toLocaleString()} เพลง · ใหม่ ${nNew.toLocaleString()} เพลง`, 'ตรวจรายการ แล้วกด "เพิ่มเพลงลง Drive"', 2500);
     addState = { songs, filter: '' };
     $('addDest').value = 'เพลงใหม่/' + (packName || new Date().toISOString().slice(0, 7));
     $('addOther').checked = false;
     say(`อ่านแล้ว ${songs.length.toLocaleString()} เพลง จาก ${entries.length.toLocaleString()} ไฟล์ · เทียบกับคลัง ${library.length.toLocaleString()} เพลง`);
     renderAdd(); $('addResult').hidden = false;
-  } catch (e) { say(''); toast('เปิดไฟล์ไม่ได้: ' + e.message, { err: true, ms: 9000 }); }
+  } catch (e) { say(''); job.fail('เปิดไฟล์ไม่ได้', e.message); }
 }
 function renderAdd() {
   const st = addState; if (!st) return;
@@ -2377,9 +2395,9 @@ function renderAdd() {
   for (const k of Object.keys(STATUS)) if (cnt[k]) chip(k, STATUS[k][0], cnt[k]);
   const list = $('addList'); list.innerHTML = '';
   const head = document.createElement('div'); head.className = 'arow ahead'; head.innerHTML = '<span></span><span>สถานะ</span><span>ชนิด</span><span>รหัส</span><span>ชื่อเพลง</span><span>ศิลปิน</span><span>คีย์</span>'; list.append(head);
-  for (const s of st.songs) {
+  for (const [k, s] of st.songs.entries()) {
     if (st.filter && s.status !== st.filter) continue;
-    const r = document.createElement('label'); r.className = 'arow' + (s.on ? ' on' : '');
+    const r = document.createElement('label'); r.className = 'arow' + (s.on ? ' on' : ''); r.dataset.k = k;
     r.innerHTML = '<span><input type="checkbox"></span><span class="ast"></span><span class="aft"></span><span class="acd"></span><span class="atl"><b></b><small></small></span><span class="aar"></span><span class="akey"></span>';
     const cb = r.querySelector('input'); cb.checked = s.on; cb.disabled = !!s.bad;
     cb.onchange = () => { s.on = cb.checked; r.classList.toggle('on', s.on); updateAddGo(); };
@@ -2393,6 +2411,13 @@ function renderAdd() {
   }
   updateAddGo();
 }
+function markAddRows() {
+  for (const r of document.querySelectorAll('#addList .arow[data-k]')) {
+    const s = addState && addState.songs[+r.dataset.k]; if (!s) continue;
+    r.classList.toggle('sending', s.up === 'sending'); r.classList.toggle('sent', s.up === 'done');
+    const st = r.querySelector('.ast'); if (s.up === 'done') st.textContent = '✓ เพิ่มแล้ว'; else if (s.up === 'sending') st.textContent = 'กำลังส่ง…';
+  }
+}
 function updateAddGo() {
   const n = addState ? addState.songs.filter((s) => s.on).length : 0;
   $('addGoLbl').textContent = n ? `เพิ่ม ${n.toLocaleString()} เพลงลง Drive` : 'ยังไม่ได้เลือกเพลง';
@@ -2405,14 +2430,31 @@ async function addUpload() {
   const dest = $('addDest').value.trim().replace(/^\/+|\/+$/g, '');
   const say = (t) => ($('addStatus').textContent = t);
   $('addGo').disabled = true;
+  let stopNow = false;
+  const job = jobStart(`เพิ่มเพลงใหม่ ${pick.length.toLocaleString()} เพลง`, ['อัปโหลดขึ้น Drive และบันทึกรายชื่อ', 'โหลดรายชื่อเพลงใหม่', 'ตรวจผล'], { cancel: () => { stopNow = true; job.set({ text: 'จะหยุดหลังชุดที่กำลังส่งเสร็จ…' }); } });
+  for (const x of pick) x.up = '';
+  renderAdd();
   try {
-    const r = await uploadSongs(be, pick, dest, (p) => say(`กำลังอัปโหลด… ${p.done.toLocaleString()} / ${p.total.toLocaleString()} เพลง`));
-    say(`เพิ่มเพลงใหม่แล้ว ${r.added.toLocaleString()} เพลง → ${dest}`);
-    toast(`เพิ่มเพลงใหม่ ${r.added.toLocaleString()} เพลงแล้ว ทุกเครื่องจะเห็นเพลงใหม่`, { ms: 7000 });
+    job.step(0);
+    const r = await uploadSongs(be, pick, dest, (p) => {
+      const frac = p.bytesTotal ? p.bytesDone / p.bytesTotal : p.done / p.total;
+      if (p.phase === 'upload') for (const x of p.sending) x.up = 'sending';
+      if (p.phase === 'saved') for (const x of p.saved) x.up = 'done';
+      markAddRows();
+      say(`กำลังอัปโหลด… ${p.done.toLocaleString()} / ${p.total.toLocaleString()} เพลง`);
+      job.set({ pct: frac, text: p.phase === 'upload' ? `กำลังส่ง: ${p.current.slice(0, 3).join(', ')}${p.current.length > 3 ? ` และอีก ${p.current.length - 3} เพลง` : ''}` : `เพิ่มแล้ว ${p.done.toLocaleString()} / ${p.total.toLocaleString()} เพลง`,
+        sub: `${p.done.toLocaleString()} / ${p.total.toLocaleString()} เพลง · ${mb(p.bytesDone)} / ${mb(p.bytesTotal)}` + eta(job, frac) });
+    }, () => stopNow);
+    job.step(1); job.set({ pct: null, text: 'กำลังโหลดรายชื่อเพลงล่าสุด…', sub: '' });
     await loadLibrary(true);
+    job.step(2);
     checkDuplicates(st.songs, library); renderAdd();
+    say(`เพิ่มเพลงใหม่แล้ว ${r.added.toLocaleString()} เพลง → ${dest}`);
+    if (r.cancelled) job.fail(`หยุดแล้ว · เพิ่มไปแล้ว ${r.added.toLocaleString()} จาก ${pick.length.toLocaleString()} เพลง`, 'เปิดชุดเดิมอีกครั้งเพื่อเพิ่มเพลงที่เหลือ (ระบบข้ามเพลงที่เพิ่มแล้ว)');
+    else job.done(`เพิ่มเพลงใหม่ ${r.added.toLocaleString()} เพลงแล้ว`, `เก็บที่ ${dest} · ทุกเครื่องจะเห็นเพลงใหม่`);
+    $('addGo').disabled = false;
   } catch (e) {
-    say(''); toast('เพิ่มเพลงไม่สำเร็จ: ' + e.message, { err: true, ms: 12000 }); $('addGo').disabled = false;
+    say(''); job.fail('เพิ่มเพลงไม่สำเร็จ', e.message); $('addGo').disabled = false;
   }
 }
 
@@ -2663,4 +2705,56 @@ async function djRecToggle() {
     const t0 = Date.now();
     djRecTimer = setInterval(() => { const s = (Date.now() - t0) / 1000; $('djRecLbl').textContent = `กำลังอัด ${s.toFixed(0)} วิ · กดเพื่อหยุด`; if (s >= 15) mr.stop(); }, 250);
   } catch (e) { toast('เปิดไมค์ไม่ได้: ' + e.message, { err: true, ms: 5000 }); }
+}
+
+
+/* ---------------- progress card for long jobs (add songs, rescan) ---------------- */
+let jobActive = false, jobHideT = null;
+const mb = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round((b || 0) / 1024)) + ' KB');
+function eta(job, frac) {
+  // time left from the speed so far (needs a few seconds of data)
+  const el = (Date.now() - job.t0) / 1000;
+  if (!(frac > 0.02) || el < 3) return '';
+  const left = Math.max(0, el / frac - el);
+  return ' · เหลืออีกประมาณ ' + (left < 60 ? Math.ceil(left / 5) * 5 + ' วินาที' : Math.round(left / 60) + ' นาที');
+}
+function jobStart(title, steps, opt = {}) {
+  clearTimeout(jobHideT);
+  const box = $('job'); box.hidden = false; box.className = 'job';
+  $('jobTitle').textContent = title; $('jobPct').textContent = ''; $('jobText').textContent = ''; $('jobSub').textContent = '';
+  $('jobSteps').innerHTML = steps.map((t) => `<li><i></i><span></span></li>`).join('');
+  [...$('jobSteps').children].forEach((li, i) => (li.querySelector('span').textContent = steps[i]));
+  $('jobCancel').hidden = !opt.cancel; $('jobCancel').disabled = false; $('jobClose').hidden = true;
+  $('jobCancel').onclick = () => { $('jobCancel').disabled = true; opt.cancel && opt.cancel(); };
+  $('jobClose').onclick = () => { box.hidden = true; };
+  $('jobMin').onclick = () => box.classList.toggle('mini');
+  jobActive = true; keepAwake(true);
+  const job = {
+    t0: Date.now(), cur: -1, n: steps.length,
+    step(i) {
+      if (i === job.cur) return; job.cur = i; job.t0 = Date.now();
+      [...$('jobSteps').children].forEach((li, k) => { li.className = k < i ? 'done' : k === i ? 'now' : ''; });
+      job.set({ pct: null });
+    },
+    set({ pct, text, sub } = {}) {
+      if (pct !== undefined) {
+        const ind = pct == null; box.classList.toggle('ind', ind);
+        $('jobFill').style.width = ind ? '' : Math.round(Math.min(1, pct) * 100) + '%';
+        $('jobPct').textContent = ind ? '' : Math.round(Math.min(1, pct) * 100) + '%';
+      }
+      if (text !== undefined) $('jobText').textContent = text;
+      if (sub !== undefined) $('jobSub').textContent = sub;
+    },
+    finish(cls, text, sub, ms) {
+      jobActive = false;
+      box.classList.remove('ind'); box.classList.add(cls);
+      if (cls === 'ok') { [...$('jobSteps').children].forEach((li) => (li.className = 'done')); $('jobFill').style.width = '100%'; $('jobPct').textContent = '100%'; }
+      $('jobText').textContent = text || ''; $('jobSub').textContent = sub || '';
+      $('jobCancel').hidden = true; $('jobClose').hidden = false;
+      if (ms) jobHideT = setTimeout(() => { box.hidden = true; }, ms);
+    },
+    done(text, sub, ms = 8000) { job.finish('ok', text, sub, ms); },
+    fail(text, sub) { job.finish('err', text, sub, 0); },
+  };
+  return job;
 }

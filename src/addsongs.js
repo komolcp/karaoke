@@ -34,7 +34,8 @@ export async function readPicked(files, onStep) {
   for (const f of files) {
     const e = extOf(f.name), rel = (f.webkitRelativePath || f.name).replace(/\\/g, '/');
     if (e === 'rar' || e === 'zip') {
-      onStep && onStep(`กำลังแตกไฟล์ ${f.name}…`);
+      onStep && onStep({ phase: 'open', name: f.name, size: f.size });
+      await tick();
       const buf = await f.arrayBuffer();
       packName = packName || baseOf(f.name);
       let list;
@@ -101,10 +102,11 @@ export async function buildSongs(entries, onStep) {
     } catch { /* unreadable: keep the file name */ }
     if (!s.title) s.title = base;
     songs.push(s);
-    if (i % 20 === 0) onStep && onStep(`กำลังอ่านข้อมูลเพลง ${i + 1} / ${mains.length}`);
+    if (i % 5 === 0 || i === mains.length - 1) { onStep && onStep({ phase: 'read', i: i + 1, n: mains.length, title: s.title }); await tick(); }
   }
   return songs;
 }
+const tick = () => new Promise((r) => setTimeout(r, 0)); // let the screen repaint the progress
 const pick = (h) => { const o = {}; for (const k of ['title', 'artist', 'key', 'code']) if (h && h[k]) o[k] = String(h[k]).trim(); return o; };
 
 /* ---------- 3) duplicates ---------- */
@@ -167,12 +169,16 @@ async function b64(bytes) {
   return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error); r.readAsDataURL(new Blob([bytes])); });
 }
 /** songs to add -> Drive (under the first music folder / dest, keeping the pack's folders) -> sheet rows */
-export async function uploadSongs(be, songs, dest, onStep) {
-  const st = { done: 0, total: songs.length, added: 0, bytes: 0 };
-  const LIMIT = 6 * 1024 * 1024; // raw bytes per request (base64 makes it ~8MB)
+const songBytes = (s) => [s.main, s.lyr, s.cur, s.lrc].reduce((a, x) => a + (x ? sizeOf(x) : 0), 0);
+/** onStep({phase: 'upload'|'saved', done, total, added, bytesDone, bytesTotal, current: [titles], saved: [songs]}); stop() -> true cancels between batches */
+export async function uploadSongs(be, songs, dest, onStep, stop) {
+  const st = { done: 0, total: songs.length, added: 0, bytesDone: 0, bytesTotal: songs.reduce((a, s) => a + songBytes(s), 0), cancelled: false };
+  const LIMIT = 2.5 * 1024 * 1024; // raw bytes per request: small enough for the bar to move smoothly
   let batch = [];
   const flush = async () => {
     if (!batch.length) return;
+    if (stop && stop()) { st.cancelled = true; batch = []; return; }
+    onStep && onStep({ ...st, phase: 'upload', current: batch.map((s) => s.title), sending: batch });
     const files = [];
     for (const s of batch) for (const x of [s.main, s.lyr, s.cur, s.lrc]) if (x && !files.some((f) => f.rel === x.rel)) files.push({ rel: x.rel, b64: await b64(await bytesOf(x)) });
     let up;
@@ -189,13 +195,14 @@ export async function uploadSongs(be, songs, dest, onStep) {
       return { id: m.id, file: m.name, folder: m.folder, ext: s.ext, kind: s.kind, size: m.size || s.size, modified: m.modified, code: s.code, title: s.title, artist: s.artist, key: s.key, lyrId: id(s.lyr), curId: id(s.cur), lrcId: id(s.lrc), parentId: m.parentId };
     });
     const r = await be.post('addSongs', { songs: rows });
-    st.added += r.added || 0; st.done += batch.length; batch = [];
-    onStep && onStep({ ...st });
+    st.added += r.added || 0; st.done += batch.length; st.bytesDone += batch.reduce((a, s) => a + songBytes(s), 0);
+    const saved = batch; batch = [];
+    onStep && onStep({ ...st, phase: 'saved', saved });
   };
   let size = 0;
   for (const s of songs) {
-    const sz = [s.main, s.lyr, s.cur, s.lrc].reduce((a, x) => a + (x ? sizeOf(x) : 0), 0);
-    if (batch.length && size + sz > LIMIT) { await flush(); size = 0; }
+    const sz = songBytes(s);
+    if (batch.length && (size + sz > LIMIT || batch.length >= 8)) { await flush(); size = 0; if (st.cancelled) break; }
     batch.push(s); size += sz;
   }
   await flush();
