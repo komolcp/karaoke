@@ -20,7 +20,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '3.5.0';
+const APP_VERSION = '3.6.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -34,7 +34,7 @@ const settings = {
   musicVol: LS.get('musicVol', 0.85), micVol: LS.get('micVol', 0.8), echo: LS.get('echo', 0.3), monitorMic: LS.get('monitorMic', false),
   micDevice: LS.get('micDevice', ''),
   guitarOn: LS.get('guitarOn', false), guitarCapo: LS.get('guitarCapo', 'auto'), guitarSimple: LS.get('guitarSimple', false), guitarDiagram: LS.get('guitarDiagram', true),
-  tuning: LS.get('tuning', 'std'), a4: LS.get('a4', 440), drumVol: LS.get('drumVol', 0.9), djVol: LS.get('djVol', 0.8), djToMaster: LS.get('djToMaster', false), djLatch: LS.get('djLatch', false), drumView: LS.get('drumView', 'kit'), drumToMaster: LS.get('drumToMaster', false), groupDup: LS.get('groupDup', true), ytInAll: LS.get('ytInAll', true), wallpaper: LS.get('wallpaper', 'nebula'), showTitle: LS.get('showTitle', true),
+  tuning: LS.get('tuning', 'std'), a4: LS.get('a4', 440), drumVol: LS.get('drumVol', 0.9), djVol: LS.get('djVol', 0.8), djToMaster: LS.get('djToMaster', false), djLatch: LS.get('djLatch', false), drumView: LS.get('drumView', 'kit'), drumToMaster: LS.get('drumToMaster', false), groupDup: LS.get('groupDup', true), ytInAll: LS.get('ytInAll', true), wallpaper: LS.get('wallpaper', 'nebula'), wpShuffle: LS.get('wpShuffle', false), showTitle: LS.get('showTitle', true),
 };
 const save = (k, v) => { settings[k] = v; LS.set(k, v); };
 
@@ -969,6 +969,10 @@ async function loadSongData(s, prog) {
 async function playSong(s, opts = {}) {
   const token = ++playToken;
   busy = true;
+  if (settings.wpShuffle && !opts.resume) { // a different wallpaper for every song
+    const pool = WALLPAPERS.filter((w) => w.id !== settings.wallpaper), w = pool[Math.floor(Math.random() * pool.length)];
+    if (w) { save('wallpaper', w.id); stage.setWallpaper(w.id); }
+  }
   const xf = opts.crossfade && engine.kind ? opts.crossfade : 0;
   if (!xf) { engine.cancel(); stopFollow(); current = null; stage.setSong(null); loadingMsg = 'กำลังโหลด… ' + s.title; updateNowPlaying(s); }
   try {
@@ -1516,7 +1520,7 @@ async function openSettings() {
   $('selTheme').value = settings.theme; $('chkAutoNext').checked = settings.autoNext; $('chkYtInAll').checked = settings.ytInAll; $('chkMonitor').checked = settings.monitorMic;
   renderSfSelect();
   $('appVer').textContent = APP_VERSION;
-  renderWallpapers(); $('chkShowTitle').checked = settings.showTitle; $('chkGroupDup').checked = settings.groupDup;
+  renderWallpapers(); $('chkShowTitle').checked = settings.showTitle; $('chkWpShuffle').checked = settings.wpShuffle; $('chkGroupDup').checked = settings.groupDup;
   { let groups = 0, extra = 0; for (const n of dupCount.values()) if (n > 1) { groups++; extra += n - 1; }
     $('dupInfo').textContent = groups ? `พบเพลงชื่อและศิลปินซ้ำกัน ${groups.toLocaleString()} เพลง (เวอร์ชันเพิ่ม ${extra.toLocaleString()} ไฟล์ เช่น ต่างค่าย ต่างชนิดไฟล์ หรืออัปโหลดซ้ำ)` : 'ไม่พบเพลงซ้ำ'; }
   renderLibs(); renderYtChannels();
@@ -2276,6 +2280,7 @@ function wire() {
   $('chkAutoNext').onchange = (e) => save('autoNext', e.target.checked);
   $('chkYtInAll').onchange = (e) => { save('ytInAll', e.target.checked); applyFilter(); };
   $('chkShowTitle').onchange = (e) => save('showTitle', e.target.checked);
+  $('chkWpShuffle').onchange = (e) => save('wpShuffle', e.target.checked);
   $('chkGroupDup').onchange = (e) => { save('groupDup', e.target.checked); applyFilter(); };
   $('chkMonitor').onchange = (e) => { save('monitorMic', e.target.checked); engine.setMonitor(settings.monitorMic); };
   document.addEventListener('pointerdown', unlockMedia, { capture: true });
