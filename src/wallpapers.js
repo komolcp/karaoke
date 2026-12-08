@@ -1,4 +1,5 @@
 // Animated stage wallpapers, drawn by code (no images to download, works offline and on the second screen).
+import { bitmapFor } from './wpimages.js';
 export const WALLPAPERS = [
   { id: 'nebula', name: 'เนบิวลา' },
   { id: 'heaven', name: 'สวรรค์' },
@@ -530,6 +531,72 @@ Object.assign(SCENES, {
     }), 0, 0);
   },
 });
+/* ================= the user's own pictures, brought to life (v3.7) ================= */
+export const IMAGE_FX = [
+  ['auto', 'อัตโนมัติ (ซูมช้า + แสงลอย)'], ['zoom', 'ซูมช้าอย่างเดียว'], ['bokeh', 'แสงลอย'], ['sparkle', 'ประกายระยิบ'], ['petals', 'กลีบดอกไม้ร่วง'],
+  ['fireflies', 'หิ่งห้อย'], ['rain', 'ฝนตก'], ['snow', 'หิมะตก'], ['beams', 'ไฟเวทีส่าย'], ['none', 'ภาพนิ่ง'],
+];
+let imageFx = 'auto';
+export function setImageFx(fx) { imageFx = fx || 'auto'; }
+const OVER = {
+  bokeh(ctx, W, H, t) {
+    ctx.globalCompositeOperation = 'lighter'; const r = rng(91);
+    for (let i = 0; i < 34; i++) { const sp = 8 + 20 * r(), x = W * r() + 60 * Math.sin(t * 0.2 + i), y = H + 60 - ((t * sp + r() * (H + 120)) % (H + 120)); softDot(ctx, x, y, 14 + 40 * r(), i % 3 ? 'rgba(255,230,180,A)' : 'rgba(180,220,255,A)', 0.12 + 0.1 * Math.sin(t + i)); }
+    ctx.globalCompositeOperation = 'source-over';
+  },
+  sparkle(ctx, W, H, t) {
+    const r = rng(92); ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 60; i++) { const x = W * r(), y = H * r() * 0.85, a = Math.max(0, Math.sin(t * (1.5 + r() * 2) + r() * 9)); if (a < 0.05) continue; const s = 6 + 10 * r();
+      ctx.strokeStyle = `rgba(255,255,255,${a * 0.8})`; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x - s * a, y); ctx.lineTo(x + s * a, y); ctx.moveTo(x, y - s * a); ctx.lineTo(x, y + s * a); ctx.stroke(); softDot(ctx, x, y, s * 0.8, 'rgba(255,250,220,A)', a * 0.5); }
+    ctx.globalCompositeOperation = 'source-over';
+  },
+  petals(ctx, W, H, t) {
+    const r = rng(93);
+    for (let i = 0; i < 60; i++) {
+      const sp = 30 + 45 * r(), ph = r() * 100, y = ((t * sp + ph * 40) % (H + 80)) - 40, x = (W * 1.3 + W * r() * 1.3 - ((t * sp * 0.5 + ph * 30) % (W * 1.3)) + 40 * Math.sin(t + i)) % (W * 1.3);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(t * (1 + r() * 2) + i); ctx.scale(1, 0.5 + 0.5 * Math.sin(t * 3 + i));
+      ctx.fillStyle = i % 3 ? 'rgba(255,190,210,.9)' : 'rgba(255,150,185,.9)'; const s = 6 + 7 * r(); ctx.beginPath(); ctx.ellipse(0, 0, s, s * 0.6, 0, 0, TAU); ctx.fill(); ctx.restore();
+    }
+  },
+  fireflies(ctx, W, H, t) {
+    const r = rng(94); ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 40; i++) softDot(ctx, W * r() + 50 * Math.sin(t * 0.5 + i), H * (0.35 + 0.6 * r()) + 30 * Math.cos(t * 0.7 + i * 2), 10, 'rgba(255,240,140,A)', 0.25 + 0.45 * Math.max(0, Math.sin(t * 2.5 + i * 1.7)));
+    ctx.globalCompositeOperation = 'source-over';
+  },
+  rain(ctx, W, H, t) {
+    const r = rng(95); ctx.strokeStyle = 'rgba(210,225,255,.28)'; ctx.lineWidth = 1.4; ctx.beginPath();
+    for (let i = 0; i < 260; i++) { const sp = 900 + 700 * r(), x = (W * r() + t * 100) % W, y = (t * sp + r() * H) % (H + 60) - 60; ctx.moveTo(x, y); ctx.lineTo(x - 7, y + 36); }
+    ctx.stroke(); ctx.fillStyle = 'rgba(20,25,40,.18)'; ctx.fillRect(0, 0, W, H);
+  },
+  snow(ctx, W, H, t) {
+    const r = rng(96);
+    for (let i = 0; i < 160; i++) { const z = r(), sp = 25 + 70 * z, x = W * r() + 30 * Math.sin(t * (0.5 + z) + i), y = (t * sp + r() * H) % (H + 20) - 10; ctx.fillStyle = `rgba(255,255,255,${0.35 + 0.6 * z})`; ctx.beginPath(); ctx.arc(x, y, 1.2 + 3.5 * z, 0, TAU); ctx.fill(); }
+  },
+  beams(ctx, W, H, t) {
+    ctx.globalCompositeOperation = 'lighter'; const cols = ['255,60,160', '60,200,255', '170,90,255', '255,200,80'];
+    for (let i = 0; i < 6; i++) {
+      const ox = W * (0.1 + i * 0.16), a = Math.PI / 2 + Math.sin(t * (0.45 + i * 0.06) + i * 1.3) * 0.55, sp = 0.07;
+      const g = ctx.createLinearGradient(ox, 0, ox, H); g.addColorStop(0, `rgba(${cols[i % 4]},.32)`); g.addColorStop(1, `rgba(${cols[i % 4]},0)`);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(ox, -10); ctx.lineTo(ox + Math.cos(a - sp) * H * 1.6, Math.sin(a - sp) * H * 1.6); ctx.lineTo(ox + Math.cos(a + sp) * H * 1.6, Math.sin(a + sp) * H * 1.6); ctx.fill();
+      softDot(ctx, ox, 0, 50, `rgba(${cols[i % 4]},A)`, 0.6);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  },
+};
+function imageScene(ctx, key, t, W, H) {
+  const bm = bitmapFor(key);
+  if (!bm) { grad(ctx, W, H, [[0, '#0b1030'], [1, '#1d1240']]); return; } // still loading
+  const fx = imageFx, move = fx !== 'none';
+  // slow film-camera move: gentle zoom in/out and pan across the picture
+  const z = move ? 1.09 + 0.05 * Math.sin(t * 0.045) : 1;
+  const s = Math.max(W / bm.width, H / bm.height) * z, dw = bm.width * s, dh = bm.height * s;
+  const x = (W - dw) / 2 + (move ? ((dw - W) / 2) * 0.85 * Math.sin(t * 0.029) : 0), y = (H - dh) / 2 + (move ? ((dh - H) / 2) * 0.85 * Math.cos(t * 0.023) : 0);
+  ctx.drawImage(bm, x, y, dw, dh);
+  const ov = fx === 'auto' ? 'bokeh' : fx;
+  if (OVER[ov]) OVER[ov](ctx, W, H, t);
+  lyricShade(ctx, W, H, 0.62);
+}
 export function drawWallpaper(ctx, id, t, W, H) {
+  if (id && id.startsWith('img:')) return imageScene(ctx, id.slice(4), t, W, H);
   (SCENES[id] || SCENES.nebula)(ctx, W, H, t);
 }

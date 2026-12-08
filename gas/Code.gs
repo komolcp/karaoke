@@ -8,7 +8,7 @@ const PIN = '1234';            // รหัสผ่านที่ต้อง�
 const MUSIC_FOLDER = 'Karaoke'; // ชื่อโฟลเดอร์เพลงใน My Drive หรือ ID ของโฟลเดอร์ · หลายโฟลเดอร์คั่นด้วยจุลภาค เช่น 'Karaoke, เพลงที่แชร์มา' (ใช้โฟลเดอร์ที่คนอื่นแชร์ให้ได้)
 
 /* ============================================================ */
-const VERSION = '2.1';
+const VERSION = '2.2';
 const SHEET_NAME = 'Songs';
 const HEAD = ['id', 'file', 'folder', 'ext', 'kind', 'size', 'modified', 'code', 'title', 'artist', 'key', 'lyrId', 'curId', 'lrcId', 'status', 'parentId'];
 const FOLDER_SHEET = '_Folders';
@@ -41,6 +41,7 @@ function doGet(e) {
     else if (a === 'ytSearch') out = ytSearch_(String(p.q || ''));
     else if (a === 'ytInfo') out = ytInfo_(String(p.v || ''));
     else if (a === 'ytChannels') out = ytChannels_();
+    else if (a === 'wpList') out = wpList_();
     else if (a === 'ytIndex') out = ytIndexList_(p.since);
     else if (a === 'ytIndexStep') out = ytIndexStep_(22 * 1000);
     else if (a === 'playlists') out = getPlaylists_();
@@ -71,6 +72,7 @@ function doPost(e) {
       else if (b.a === 'importSheet') out = importSheet_(String(b.src || ''));
       else if (b.a === 'upload') out = uploadFiles_(String(b.dest || ''), b.files || []);
       else if (b.a === 'addSongs') out = addSongs_(b.songs || []);
+      else if (b.a === 'wpDelete') out = wpDelete_(String(b.id || ''));
       else if (b.a === 'chordSet') out = setChords_(String(b.id || ''), String(b.chords || ''), String(b.title || ''), String(b.by || ''));
       else throw new Error('ไม่รู้จักคำสั่ง ' + b.a);
     } finally { lock.releaseLock(); }
@@ -1205,4 +1207,28 @@ function addSongs_(songs) {
   }
   if (add.length) { sh.getRange(n + 2, 1, add.length, HEAD.length).setValues(add); bumpStamp_(); }
   return { added: add.length, skipped: songs.length - add.length };
+}
+
+
+/* ===== wallpaper pictures shared by every device: <first music folder>/Wallpapers (v2.2) ===== */
+function wpList_() {
+  const root = musicFolders_()[0];
+  const q = "'" + root.id + "' in parents and name = 'Wallpapers' and mimeType = '" + FOLDER_MIME + "' and trashed = false";
+  const f = (Drive.Files.list({ q: q, fields: 'files(id)', pageSize: 2, supportsAllDrives: true, includeItemsFromAllDrives: true }).files || [])[0];
+  if (!f) return { items: [] };
+  const items = []; let token = null;
+  do {
+    const res = Drive.Files.list({ q: "'" + f.id + "' in parents and trashed = false and mimeType contains 'image/'", fields: 'nextPageToken, files(id,name,size,modifiedTime)', pageSize: 1000, pageToken: token, supportsAllDrives: true, includeItemsFromAllDrives: true });
+    (res.files || []).forEach((x) => items.push({ id: x.id, name: x.name, size: Number(x.size || 0), modified: x.modifiedTime }));
+    token = res.nextPageToken;
+  } while (token);
+  return { items: items };
+}
+function wpDelete_(id) {
+  if (!id) throw new Error('ไม่มีรหัสไฟล์');
+  const meta = Drive.Files.get(id, { fields: 'parents', supportsAllDrives: true });
+  const parent = meta.parents && meta.parents[0] ? Drive.Files.get(meta.parents[0], { fields: 'name', supportsAllDrives: true }) : null;
+  if (!parent || parent.name !== 'Wallpapers') throw new Error('ลบได้เฉพาะรูปในโฟลเดอร์ Wallpapers');
+  Drive.Files.update({ trashed: true }, id, null, { supportsAllDrives: true });
+  return { ok: true };
 }

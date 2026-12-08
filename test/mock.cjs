@@ -20,7 +20,7 @@ function makeDrive(root) {
     }
   }
   walk('');
-  const mime = (f) => (f.folder ? 'application/vnd.google-apps.folder' : 'application/octet-stream');
+  const mime = (f) => (f.folder ? 'application/vnd.google-apps.folder' : /\.(jpe?g)$/i.test(f.name) ? 'image/jpeg' : /\.png$/i.test(f.name) ? 'image/png' : 'application/octet-stream');
   function handle(method, url, headers) {
     const u = new URL(url, 'http://x');
     const auth = headers.Authorization || headers.authorization || '';
@@ -34,6 +34,7 @@ function makeDrive(root) {
       if ((mm = q.match(/'([^']+)' in parents/))) list = list.filter((f) => f.parent === mm[1]);
       if ((mm = q.match(/name = '([^']+)'/))) list = list.filter((f) => f.name === mm[1]);
       if (q.includes("mimeType = 'application/vnd.google-apps.folder'")) list = list.filter((f) => f.folder);
+      if (q.includes("mimeType contains 'image/'")) list = list.filter((f) => mime(f).startsWith('image/'));
       const files = list.map((f) => ({ id: f.id, name: f.name, mimeType: mime(f), size: f.folder ? undefined : String(f.size), modifiedTime: f.modifiedTime, parents: [f.parent] }));
       return { status: 200, body: Buffer.from(JSON.stringify({ files })), type: 'application/json' };
     }
@@ -103,7 +104,7 @@ function makeGas(codePath, driveIn, statePath) {
       },
       fetchAll: (reqs) => reqs.map((q) => { stats.fetches++; return resp(drive.handle('GET', q.url, q.headers || {})); }),
     },
-    Drive: { Files: { get: (id) => { const f = drive.byId.get(id); if (!f) throw new Error('nf'); return { id: f.id, name: f.name }; }, list: (o) => {
+    Drive: { Files: { get: (id) => { const f = drive.byId.get(id); if (!f) throw new Error('nf'); return { id: f.id, name: f.name, parents: [f.parent] }; }, update: (res, id) => { const f = drive.byId.get(id); if (f && res.trashed) { try { fs.unlinkSync(path.join(drive.root, f.rel)); } catch { } drive.byId.delete(id); } return { id }; }, list: (o) => {
       const u = new URL('http://x/drive/v3/files');
       u.searchParams.set('q', o.q);
       const r = drive.handle('GET', u.pathname + u.search, { Authorization: 'Bearer tok-1' });

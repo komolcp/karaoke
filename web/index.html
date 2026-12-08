@@ -210,7 +210,15 @@
         <div class="row"><label><input type="checkbox" id="chkAutoNext"> เล่นเพลงถัดไปในคิวอัตโนมัติ</label></div>
         <h3>พื้นหลังจอเนื้อร้อง</h3>
         <div class="wp-grid" id="wpGrid"></div>
-        <div class="row"><label><input type="checkbox" id="chkWpShuffle"> สุ่มเปลี่ยนพื้นหลังทุกครั้งที่เริ่มเพลงใหม่</label></div>
+        <h4 class="wp-h">รูปพื้นหลังของฉัน <small>(ภาพถ่าย/ภาพวาด ใส่การเคลื่อนไหวให้อัตโนมัติ)</small></h4>
+        <div class="wp-grid" id="wpMine"></div>
+        <div class="row"><button id="wpAdd" class="primary"><i data-i="folder-plus"></i> เพิ่มรูป</button><button id="wpAddDir"><i data-i="folder-open"></i> เลือกทั้งโฟลเดอร์</button>
+          <label>เอฟเฟกต์บนรูป <select id="wpFx"></select></label></div>
+        <div class="row"><label><input type="checkbox" id="wpDrive"> เก็บรูปไว้ใน Google Drive (โฟลเดอร์ Wallpapers) ให้ทุกเครื่องใช้ได้</label></div>
+        <p class="hint" id="wpInfo"></p>
+        <input type="file" id="wpFiles" accept="image/*" multiple hidden><input type="file" id="wpDir" webkitdirectory multiple hidden>
+        <div class="row"><label><input type="checkbox" id="chkWpShuffle"> สุ่มเปลี่ยนพื้นหลังทุกครั้งที่เริ่มเพลงใหม่</label>
+          <select id="wpPool"><option value="all">จากทุกแบบ</option><option value="img">เฉพาะรูปของฉัน</option><option value="anim">เฉพาะแบบเคลื่อนไหว</option></select></div>
         <div class="row"><label><input type="checkbox" id="chkShowTitle"> แสดงชื่อเพลงเล็ก ๆ ที่มุมจอระหว่างร้อง</label></div>
         <div class="row"><label><input type="checkbox" id="chkGroupDup"> รวมเพลงชื่อซ้ำเป็นแถวเดียว (แสดงเวอร์ชันที่ดีที่สุด และป้าย ×จำนวน เลือกเวอร์ชันอื่นได้ในเมนูเพลง)</label></div>
         <p class="hint" id="dupInfo"></p>

@@ -2,13 +2,17 @@ import { DrumKit, PADS, KEYMAP } from './drums.js';
 import { buildKit } from './drumkit.js';
 import { Sampler, DjBus, VoiceFx, VOICE_FX, FX_PADS, CUSTOM_SLOTS } from './sampler.js';
 const kit = new DrumKit();
+let wpSyncing = false, wpSyncAt = 0;
+let myImgs = [];
+const thumbUrls = new Map();
 const sampler = new Sampler();
 let djBus = null;
 import { readPicked, buildSongs, checkDuplicates, uploadSongs, STATUS } from './addsongs.js';
 import { pickAndIndex, importFromPc } from './localimport.js';
 import { detectChords, chordName, namesFor, parseChord, chordsToText, chordsFromText, bestCapo, shown } from './chords.js';
 import { hydrateIcons, icon } from './icons.js';
-import { WALLPAPERS, drawWallpaper } from './wallpapers.js';
+import { WALLPAPERS, drawWallpaper, IMAGE_FX, setImageFx } from './wallpapers.js';
+import { listImages, addImage, removeImage, resizeToJpeg, niceName, setDriveId } from './wpimages.js';
 import { getPlayer, parseYouTube, isYouTubeLink, ytSong, ytThumb, fmtViews, fmtAgo, fmtDur, YT_ERRORS } from './youtube.js';
 import { TUNINGS, detectPitch, nearestString, noteName, midiToHz, hzToMidi } from './tuner.js';
 import { Engine, EQ_FREQS } from './engine.js';
@@ -20,7 +24,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '3.6.0';
+const APP_VERSION = '3.7.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -34,7 +38,7 @@ const settings = {
   musicVol: LS.get('musicVol', 0.85), micVol: LS.get('micVol', 0.8), echo: LS.get('echo', 0.3), monitorMic: LS.get('monitorMic', false),
   micDevice: LS.get('micDevice', ''),
   guitarOn: LS.get('guitarOn', false), guitarCapo: LS.get('guitarCapo', 'auto'), guitarSimple: LS.get('guitarSimple', false), guitarDiagram: LS.get('guitarDiagram', true),
-  tuning: LS.get('tuning', 'std'), a4: LS.get('a4', 440), drumVol: LS.get('drumVol', 0.9), djVol: LS.get('djVol', 0.8), djToMaster: LS.get('djToMaster', false), djLatch: LS.get('djLatch', false), drumView: LS.get('drumView', 'kit'), drumToMaster: LS.get('drumToMaster', false), groupDup: LS.get('groupDup', true), ytInAll: LS.get('ytInAll', true), wallpaper: LS.get('wallpaper', 'nebula'), wpShuffle: LS.get('wpShuffle', false), showTitle: LS.get('showTitle', true),
+  tuning: LS.get('tuning', 'std'), a4: LS.get('a4', 440), drumVol: LS.get('drumVol', 0.9), djVol: LS.get('djVol', 0.8), djToMaster: LS.get('djToMaster', false), djLatch: LS.get('djLatch', false), drumView: LS.get('drumView', 'kit'), drumToMaster: LS.get('drumToMaster', false), groupDup: LS.get('groupDup', true), ytInAll: LS.get('ytInAll', true), wallpaper: LS.get('wallpaper', 'nebula'), wpShuffle: LS.get('wpShuffle', false), wpPool: LS.get('wpPool', 'all'), imgFx: LS.get('imgFx', 'auto'), wpDrive: LS.get('wpDrive', true), showTitle: LS.get('showTitle', true),
 };
 const save = (k, v) => { settings[k] = v; LS.set(k, v); };
 
@@ -532,6 +536,7 @@ function openLyrics() {
 
 /* ---------------- wallpapers ---------------- */
 function renderWallpapers() {
+  renderMyWallpapers();
   const box = $('wpGrid'); if (box.children.length) { [...box.children].forEach((b) => b.classList.toggle('on', b.dataset.id === settings.wallpaper)); return; }
   for (const w of WALLPAPERS) {
     const b = document.createElement('button'); b.dataset.id = w.id; b.title = w.name;
@@ -970,7 +975,8 @@ async function playSong(s, opts = {}) {
   const token = ++playToken;
   busy = true;
   if (settings.wpShuffle && !opts.resume) { // a different wallpaper for every song
-    const pool = WALLPAPERS.filter((w) => w.id !== settings.wallpaper), w = pool[Math.floor(Math.random() * pool.length)];
+    const src = settings.wpPool === 'img' ? myWallpapers() : settings.wpPool === 'anim' ? WALLPAPERS : WALLPAPERS.concat(myWallpapers());
+    const pool = (src.length ? src : WALLPAPERS).filter((w) => w.id !== settings.wallpaper), w = pool[Math.floor(Math.random() * pool.length)];
     if (w) { save('wallpaper', w.id); stage.setWallpaper(w.id); }
   }
   const xf = opts.crossfade && engine.kind ? opts.crossfade : 0;
@@ -1520,7 +1526,7 @@ async function openSettings() {
   $('selTheme').value = settings.theme; $('chkAutoNext').checked = settings.autoNext; $('chkYtInAll').checked = settings.ytInAll; $('chkMonitor').checked = settings.monitorMic;
   renderSfSelect();
   $('appVer').textContent = APP_VERSION;
-  renderWallpapers(); $('chkShowTitle').checked = settings.showTitle; $('chkWpShuffle').checked = settings.wpShuffle; $('chkGroupDup').checked = settings.groupDup;
+  renderWallpapers(); $('chkShowTitle').checked = settings.showTitle; $('chkWpShuffle').checked = settings.wpShuffle; $('wpPool').value = settings.wpPool; $('wpFx').value = settings.imgFx; $('wpDrive').checked = settings.wpDrive; syncWpDrive(false); $('chkGroupDup').checked = settings.groupDup;
   { let groups = 0, extra = 0; for (const n of dupCount.values()) if (n > 1) { groups++; extra += n - 1; }
     $('dupInfo').textContent = groups ? `พบเพลงชื่อและศิลปินซ้ำกัน ${groups.toLocaleString()} เพลง (เวอร์ชันเพิ่ม ${extra.toLocaleString()} ไฟล์ เช่น ต่างค่าย ต่างชนิดไฟล์ หรืออัปโหลดซ้ำ)` : 'ไม่พบเพลงซ้ำ'; }
   renderLibs(); renderYtChannels();
@@ -2281,6 +2287,16 @@ function wire() {
   $('chkYtInAll').onchange = (e) => { save('ytInAll', e.target.checked); applyFilter(); };
   $('chkShowTitle').onchange = (e) => save('showTitle', e.target.checked);
   $('chkWpShuffle').onchange = (e) => save('wpShuffle', e.target.checked);
+  $('wpPool').onchange = (e) => save('wpPool', e.target.value);
+  $('wpFx').innerHTML = IMAGE_FX.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
+  $('wpFx').onchange = (e) => { save('imgFx', e.target.value); setImageFx(e.target.value); };
+  $('wpDrive').onchange = (e) => { save('wpDrive', e.target.checked); if (e.target.checked) syncWpDrive(true); };
+  $('wpAdd').onclick = () => $('wpFiles').click();
+  $('wpAddDir').onclick = () => $('wpDir').click();
+  for (const id of ['wpFiles', 'wpDir']) $(id).onchange = (e) => { const f = [...e.target.files].filter((x) => /^image\//.test(x.type) || /\.(png|jpe?g|webp|gif|bmp|heic)$/i.test(x.name)); e.target.value = ''; if (f.length) addWpImages(f); };
+  setImageFx(settings.imgFx);
+  refreshMyImgs().then(() => { if (settings.wallpaper.startsWith('img:') && !myImgs.some((i) => 'img:' + i.key === settings.wallpaper)) { save('wallpaper', 'nebula'); stage.setWallpaper('nebula'); } });
+  setTimeout(() => syncWpDrive(false), 4000);
   $('chkGroupDup').onchange = (e) => { save('groupDup', e.target.checked); applyFilter(); };
   $('chkMonitor').onchange = (e) => { save('monitorMic', e.target.checked); engine.setMonitor(settings.monitorMic); };
   document.addEventListener('pointerdown', unlockMedia, { capture: true });
@@ -2762,4 +2778,112 @@ function jobStart(title, steps, opt = {}) {
     fail(text, sub) { job.finish('err', text, sub, 0); },
   };
   return job;
+}
+
+
+/* ---------------- my own wallpaper pictures ---------------- */
+async function refreshMyImgs() { try { myImgs = await listImages(); } catch { myImgs = []; } return myImgs; }
+function myWallpapers() { return myImgs.map((i) => ({ id: 'img:' + i.key, name: i.name, img: true })); }
+function pickWallpaper(id, name) { save('wallpaper', id); stage.setWallpaper(id); renderWallpapers(); stage.showOsd('พื้นหลัง: ' + name); }
+async function renderMyWallpapers() {
+  const box = $('wpMine'); if (!box) return;
+  box.innerHTML = '';
+  for (const w of myImgs) {
+    const id = 'img:' + w.key;
+    const b = document.createElement('button'); b.dataset.id = id; b.title = w.name; b.className = 'mine' + (id === settings.wallpaper ? ' on' : '');
+    const im = document.createElement('img'); im.alt = ''; im.loading = 'lazy';
+    if (thumbUrls.has(w.key)) im.src = thumbUrls.get(w.key);
+    else import('./wpimages.js').then((m) => m.getImage(w.key)).then((o) => { if (o && o.blob) { const u = URL.createObjectURL(o.blob); thumbUrls.set(w.key, u); im.src = u; } });
+    const sp = document.createElement('span'); sp.textContent = w.name + (w.driveId ? ' ☁' : '');
+    const del = document.createElement('i'); del.className = 'wp-del'; del.textContent = '✕'; del.title = 'ลบรูปนี้';
+    del.onclick = (e) => {
+      e.stopPropagation();
+      if (!del.classList.contains('sure')) { del.classList.add('sure'); del.textContent = 'แตะอีกครั้งเพื่อลบ'; setTimeout(() => { del.classList.remove('sure'); del.textContent = '✕'; }, 3000); return; }
+      deleteWpImage(w);
+    };
+    b.append(im, sp, del);
+    b.onclick = () => pickWallpaper(id, w.name);
+    box.append(b);
+  }
+  const n = myImgs.length, cloud = myImgs.filter((i) => i.driveId).length;
+  $('wpInfo').textContent = n ? `มีรูปของฉัน ${n} รูป` + (cloud ? ` (อยู่ใน Drive ${cloud} รูป ☁)` : '') + ' · แตะรูปเพื่อใช้ · ✕ เพื่อลบ' : 'ยังไม่มีรูป · เพิ่มรูปวิว เวที ทะเล ทุ่งนา ฯลฯ แล้วระบบจะใส่การเคลื่อนไหว (ซูมช้า + เอฟเฟกต์) ให้เอง';
+}
+async function deleteWpImage(w) {
+  try {
+    if (w.driveId && be && settings.wpDrive) await be.post('wpDelete', { id: w.driveId }).catch(() => { });
+    await removeImage(w.key);
+    const u = thumbUrls.get(w.key); if (u) { URL.revokeObjectURL(u); thumbUrls.delete(w.key); }
+    if (settings.wallpaper === 'img:' + w.key) { save('wallpaper', 'nebula'); stage.setWallpaper('nebula'); }
+    await refreshMyImgs(); renderWallpapers();
+  } catch (e) { toast('ลบรูปไม่ได้: ' + e.message, { err: true }); }
+}
+const wpFileName = (name) => name.replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 60) + '.jpg';
+async function addWpImages(files) {
+  const job = jobStart(`เพิ่มรูปพื้นหลัง ${files.length.toLocaleString()} รูป`, ['ย่อรูปให้พอดีจอ (1920×1080)', settings.wpDrive && be ? 'เก็บขึ้น Google Drive' : 'บันทึกในเครื่องนี้']);
+  let cloudOk = !!(settings.wpDrive && be), cloudErr = '';
+  const done = [];
+  try {
+    job.step(0);
+    for (const [i, f] of files.entries()) {
+      job.set({ pct: i / files.length, text: `กำลังย่อรูป ${i + 1} / ${files.length}`, sub: f.name + eta(job, i / files.length) });
+      try {
+        const jpg = await resizeToJpeg(f);
+        const name = niceName(f.name);
+        const key = await addImage(name, jpg);
+        done.push({ key, name, jpg });
+      } catch { /* not a picture the browser can open */ }
+    }
+    if (cloudOk && done.length) {
+      job.step(1);
+      for (let i = 0; i < done.length; i += 4) {
+        const part = done.slice(i, i + 4);
+        job.set({ pct: i / done.length, text: `เก็บขึ้น Drive ${Math.min(done.length, i + 4)} / ${done.length}`, sub: part.map((x) => x.name).join(', ') + eta(job, i / done.length) });
+        const files2 = [];
+        for (const x of part) files2.push({ rel: wpFileName(x.name), b64: await blobB64(x.jpg) });
+        try {
+          const up = await be.post('upload', { dest: 'Wallpapers', files: files2 });
+          for (const [k, x] of part.entries()) { const r = up.files[files2[k].rel]; if (r) await setDriveId(x.key, r.id); }
+        } catch (e) { cloudOk = false; cloudErr = /ไม่รู้จักคำสั่ง/.test(e.message) ? 'ต้องอัปเดต Apps Script เป็น 2.2' : /insufficient|permission|scope/i.test(e.message) ? 'Apps Script ยังไม่มีสิทธิ์เขียน Drive (อัปเดตเป็น 2.2 แล้วอนุญาตสิทธิ์)' : e.message; break; }
+      }
+    }
+    await refreshMyImgs(); renderWallpapers();
+    if (done.length && !settings.wallpaper.startsWith('img:')) pickWallpaper('img:' + done[0].key, done[0].name);
+    if (cloudErr) job.fail(`เพิ่มรูปในเครื่องนี้แล้ว ${done.length} รูป แต่เก็บขึ้น Drive ไม่ได้`, cloudErr);
+    else job.done(`เพิ่มรูปพื้นหลังแล้ว ${done.length.toLocaleString()} รูป`, done.length < files.length ? `ข้าม ${files.length - done.length} ไฟล์ที่เปิดไม่ได้` : (cloudOk ? 'ทุกเครื่องจะได้รูปชุดนี้เมื่อเปิดแอป' : 'เก็บไว้ในเครื่องนี้'));
+  } catch (e) { job.fail('เพิ่มรูปไม่สำเร็จ', e.message); }
+}
+function blobB64(blob) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error); r.readAsDataURL(blob); }); }
+/** bring pictures other devices put in Drive to this device (and drop ones deleted there) */
+async function syncWpDrive(force) {
+  if (!be || !settings.wpDrive || wpSyncing) return;
+  if (!force && Date.now() - wpSyncAt < 60000) return;
+  wpSyncing = true; wpSyncAt = Date.now();
+  let job = null;
+  try {
+    const r = await be.call('wpList');
+    const items = r.items || [], local = await refreshMyImgs();
+    const have = new Map(local.filter((i) => i.driveId).map((i) => [i.driveId, i]));
+    const ids = new Set(items.map((x) => x.id));
+    const missing = items.filter((x) => !have.has(x.id));
+    let changed = false;
+    for (const i of local) if (i.driveId && !ids.has(i.driveId)) { await removeImage(i.key); changed = true; }
+    if (missing.length) {
+      job = jobStart(`รับรูปพื้นหลังจาก Drive ${missing.length} รูป`, ['ดาวน์โหลดรูป']);
+      job.step(0);
+      for (const [k, x] of missing.entries()) {
+        job.set({ pct: k / missing.length, text: `ดาวน์โหลด ${k + 1} / ${missing.length}`, sub: x.name + eta(job, k / missing.length) });
+        const bytes = await be.file(x.id, x.modified);
+        let blob = new Blob([bytes], { type: /png$/i.test(x.name) ? 'image/png' : 'image/jpeg' });
+        if (x.size > 900 * 1024) blob = await resizeToJpeg(blob); // a big picture someone dropped straight into Drive
+        await addImage(niceName(x.name), blob, x.id);
+      }
+      changed = true;
+      job.done(`ได้รูปพื้นหลังจาก Drive ${missing.length} รูป`, '', 4000);
+    }
+    if (changed) { await refreshMyImgs(); renderWallpapers(); }
+  } catch (e) {
+    if (job) job.fail('รับรูปจาก Drive ไม่สำเร็จ', e.message);
+    // an older Apps Script (no wpList): stay local, say it once in settings
+    else if (/ไม่รู้จักคำสั่ง/.test(e.message)) { const el = $('wpInfo'); if (el) el.textContent += ' · การเก็บรูปใน Drive ต้องอัปเดต Apps Script เป็น 2.2'; }
+  } finally { wpSyncing = false; }
 }
