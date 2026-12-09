@@ -19,8 +19,8 @@ async function setup(ctx) {
   const p = await ctx.newPage(); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
   await p.goto('http://localhost:8787/'); await p.waitForFunction(() => window.__karaoke && window.__karaoke.library.filter((s) => s.kind === 'audio').length >= 2, null, { timeout: 60000 }); await p.waitForTimeout(800);
   const H = (fn) => p.evaluate(fn);
-  await p.click('#btnHifi'); await p.waitForSelector('#hifi:not([hidden])');
-  const lib = await p.$$eval('#hifi .hf-item b', (x) => x.map((e) => e.textContent)); console.log('library:', JSON.stringify(lib)); assert.ok(lib.length >= 2);
+  await p.click('#btnHifi'); await p.waitForSelector('#hifi:not([hidden])'); await p.click('#hifi [data-ml="v:songs"]'); await p.waitForTimeout(300);
+  const lib = await p.$$eval('#hifi .hf-item .hf-it b', (x) => x.map((e) => e.textContent)); console.log('library:', JSON.stringify(lib)); assert.ok(lib.length >= 2);
   // play the song that has a cover picture
   await p.click('#hifi .hf-item:has-text("เพลงมีปก")');
   await p.waitForFunction(() => window.__karaoke.hifi.playing && window.__karaoke.hifi.active && window.__karaoke.hifi.active.a.currentTime > 0.3, null, { timeout: 20000 });

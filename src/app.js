@@ -27,7 +27,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '4.0.0';
+const APP_VERSION = '4.1.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -2938,7 +2938,9 @@ function openHifi() {
       getPlaylists: () => { const m = new Map(library.map((s) => [s.id, s])); return playlists.map((p) => ({ name: p.name, songs: p.items.map((x) => m.get(x.id) || (String(x.id).startsWith('yt:') ? ytSong({ v: x.id.slice(3), title: x.title, channel: x.artist }) : null)).filter(Boolean) })); },
       ytSearch: (q) => searchYtIndex(q).map((s) => ({ src: 'yt', v: s.ytId, title: s.title, artist: s.artist, cover: s.thumb })),
       toast, LS, icon,
-      onActive: (on) => { hifiActive = on; keepAwake(on); hifiChip(); },
+      // music mode does not hold the screen on (lock the phone and keep listening) – only YouTube needs the screen
+      onActive: (on) => { hifiActive = on; keepAwake(on && !!hifi && !!hifi.cur && hifi.cur.src === 'yt'); hifiChip(); },
+      mainBe: () => be,
       beforePlay: () => { if (!isCopy() && engine.kind && !engine.paused) act('pause'); },
       setKaraokeDsp, getKaraokeDsp: () => settings.hifiKaraoke,
     });

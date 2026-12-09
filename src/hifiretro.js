@@ -59,7 +59,7 @@ export class RetroFace {
         <input type="range" class="rt-pos" min="0" max="1000" value="0">
         <div class="rt-ctrl">
           <button data-a="prev" title="ก่อนหน้า">${I('skip-back')}</button><button data-r="play" title="เล่น">${I('play')}</button><button data-r="pause" title="พัก">${I('pause')}</button><button data-r="stop" title="หยุด">${I('square')}</button><button data-a="next" title="ถัดไป">${I('skip-forward')}</button><button data-r="eject" title="เพิ่มเพลง">${I('upload')}</button>
-          <span class="rt-sp"></span><button data-a="shuffle" class="rt-tog">SHUFFLE</button><button data-a="repeat" class="rt-tog rt-rep">REPEAT</button>
+          <span class="rt-sp"></span><button data-a="favnow" class="rt-tog rt-fav" title="เพลงโปรด">♥</button><button data-a="bg" class="rt-tog" title="ฟังตอนปิดหน้าจอ (ไม่ใช้ DSP)">LOCK</button><button data-a="shuffle" class="rt-tog">SHUFFLE</button><button data-a="repeat" class="rt-tog rt-rep">REPEAT</button>
         </div>
       </div>
     </div>
@@ -123,6 +123,7 @@ export class RetroFace {
     $('[data-r="eq"]').classList.toggle('on', h.opt.showEq !== false); $('[data-r="pl"]').classList.toggle('on', h.opt.showPl !== false);
     this.el.querySelector('.rt-eqw').hidden = h.opt.showEq === false; this.el.querySelector('.rt-plw').hidden = h.opt.showPl === false;
     $('[data-a="shuffle"]').classList.toggle('on', h.opt.shuffle);
+    $('.rt-fav').classList.toggle('on', !!h.cur && h.cur.src !== 'radio' && h.ml.isFav(h.trackOf(h.cur)));
     const rp = $('.rt-rep'); rp.classList.toggle('on', h.opt.repeat !== 'off'); rp.textContent = h.opt.repeat === 'one' ? 'REPEAT 1' : 'REPEAT';
     $('[data-r="eqon"]').classList.toggle('on', s.eqOn !== false);
     $('.rt-preset').value = s.preset || '';

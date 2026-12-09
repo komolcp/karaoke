@@ -12,7 +12,7 @@ async function setup(ctx) {
   const p = await ctx.newPage(); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
   await p.goto('http://localhost:8787/'); await p.waitForFunction(() => window.__karaoke && window.__karaoke.library.filter((s) => s.kind === 'audio').length >= 2, null, { timeout: 60000 }); await p.waitForTimeout(800);
   const H = (fn, a) => p.evaluate(fn, a);
-  await p.click('#btnHifi'); await p.waitForSelector('#hifi:not([hidden])');
+  await p.click('#btnHifi'); await p.waitForSelector('#hifi:not([hidden])'); await p.click('#hifi [data-ml="v:songs"]'); await p.waitForTimeout(300);
   await p.click('#hifi [data-a="eq"]'); await p.selectOption('#hifi [data-x="skin"]', 'classic'); await p.waitForTimeout(300);
   assert.ok(await p.isVisible('#hifi .rt-main') && !(await p.isVisible('#hifi .hf-amp')), 'retro shown, amp hidden');
   await p.click('#hifi .hf-item:has-text("เพลงมีปก")');

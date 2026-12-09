@@ -3,64 +3,45 @@
 import { HiFiDSP, EQ_PRESETS, EQ_LABELS, FIELDS, DEFAULT_STATE } from './hifidsp.js';
 import { loadApi } from './youtube.js';
 import { RetroFace, SKINS } from './hifiretro.js';
+import { MusicLib, coverFromBytes } from './musiclib.js';
+import { LibView } from './hifilib.js';
+const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 const RADIO_HOSTS = ['de1', 'fi1', 'nl1', 'at1', 'de2'];
 const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', flac: 'audio/flac' };
 const fmt = (s) => { if (!isFinite(s) || s < 0) return '--:--'; s = Math.floor(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const esc = (t) => String(t == null ? '' : t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-/* ---------- cover art from the file itself (ID3 APIC for MP3, PICTURE block for FLAC) ---------- */
-export function coverFromBytes(u8) {
-  try {
-    if (u8[0] === 0x49 && u8[1] === 0x44 && u8[2] === 0x33) { // ID3v2
-      const ver = u8[3], size = ((u8[6] & 127) << 21) | ((u8[7] & 127) << 14) | ((u8[8] & 127) << 7) | (u8[9] & 127);
-      let p = 10; const end = Math.min(u8.length, 10 + size);
-      while (p + 10 < end) {
-        const id = String.fromCharCode(u8[p], u8[p + 1], u8[p + 2], ver === 2 ? 32 : u8[p + 3]);
-        let len, hdr;
-        if (ver === 2) { len = (u8[p + 3] << 16) | (u8[p + 4] << 8) | u8[p + 5]; hdr = 6; }
-        else { len = ver === 4 ? ((u8[p + 4] & 127) << 21) | ((u8[p + 5] & 127) << 14) | ((u8[p + 6] & 127) << 7) | (u8[p + 7] & 127) : (u8[p + 4] << 24) | (u8[p + 5] << 16) | (u8[p + 6] << 8) | u8[p + 7]; hdr = 10; }
-        if (!len || /^\0/.test(id)) break;
-        const f = p + hdr;
-        if (id === 'APIC' || id === 'PIC ') {
-          let q = f + 1, mime = 'image/jpeg';
-          if (id === 'APIC') { let m = ''; while (u8[q] && q < f + len) m += String.fromCharCode(u8[q++]); q++; if (m) mime = m.includes('/') ? m : 'image/' + m.toLowerCase(); }
-          else { mime = /png/i.test(String.fromCharCode(u8[q], u8[q + 1], u8[q + 2])) ? 'image/png' : 'image/jpeg'; q += 3; }
-          q++; // picture type
-          const enc = u8[f];
-          if (enc === 1 || enc === 2) { while (q + 1 < f + len && !(u8[q] === 0 && u8[q + 1] === 0)) q += 2; q += 2; } else { while (q < f + len && u8[q]) q++; q++; }
-          return new Blob([u8.subarray(q, f + len)], { type: mime });
-        }
-        p = f + len;
-      }
-    }
-    if (u8[0] === 0x66 && u8[1] === 0x4c && u8[2] === 0x61 && u8[3] === 0x43) { // fLaC
-      let p = 4;
-      while (p + 4 < u8.length) {
-        const last = u8[p] & 128, type = u8[p] & 127, len = (u8[p + 1] << 16) | (u8[p + 2] << 8) | u8[p + 3], b = p + 4;
-        if (type === 6) {
-          const dv = new DataView(u8.buffer, u8.byteOffset + b, len); let q = 4;
-          const ml = dv.getUint32(q); q += 4; const mime = new TextDecoder().decode(u8.subarray(b + q, b + q + ml)); q += ml;
-          const dl = dv.getUint32(q); q += 4 + dl + 16; const pl = dv.getUint32(q); q += 4;
-          return new Blob([u8.subarray(b + q, b + q + pl)], { type: mime || 'image/jpeg' });
-        }
-        if (last) break; p = b + len;
-      }
-    }
-  } catch { /* no picture */ }
-  return null;
-}
+export { coverFromBytes };
 
 export class HiFi {
   /** deps: {getCtx, getBe(song), getLibrary, getPlaylists, ytSearch(q), toast, LS, onActive(bool), beforePlay(), icon, connectOut(node)} */
   constructor(deps) {
     this.d = deps; this.LS = deps.LS;
     this.st = { ...DEFAULT_STATE, ...this.LS.get('hifiDsp', {}) };
-    this.opt = { crossfade: 4, shuffle: false, repeat: 'all', theme: 'champagne', skin: 'amp', balance: 0, preamp: 0, ...this.LS.get('hifiOpt', {}) };
+    this.opt = { crossfade: 4, shuffle: false, repeat: 'all', theme: 'champagne', skin: 'amp', balance: 0, preamp: 0, bg: IOS, ...this.LS.get('hifiOpt', {}) };
     this.queue = this.LS.get('hifiQueue', []); this.idx = Math.min(this.LS.get('hifiIdx', 0), Math.max(0, this.queue.length - 1));
     this.favRadio = this.LS.get('hifiRadioFav', []);
     this.playing = false; this.cur = null; this.tab = 'lib'; this.urls = []; this.vu = [0, 0]; this.peak = [0, 0];
     this.built = false;
+    this.ml = new MusicLib({ getLibrary: deps.getLibrary, getBe: (s) => deps.getBe(s), mainBe: () => deps.mainBe && deps.mainBe(), LS: this.LS, onChange: () => { if (this.isOpen() && this.tab === 'lib' && !this.root.querySelector('.ml-form')) this.renderList(); } });
+    this.lib = new LibView(this, this.ml);
+    setInterval(() => this.countTick(), 4000); // a song counts as "played" after 20 s
+  }
+  trackOf(it) { return it ? { key: it.src === 'yt' ? 'y:' + it.v : 'd:' + it.id, title: it.title, artist: it.artist } : null; }
+  countTick() {
+    if (!this.playing || !this.cur || this.counted === this.token || this.cur.src === 'radio') return;
+    let t = 0;
+    if (this.cur.src === 'drive' && this.active) t = this.active.a.currentTime; else if (this.cur.src === 'yt' && this.yt && this.yt.getCurrentTime) { try { t = this.yt.getCurrentTime(); } catch { } }
+    if (t >= 20) { this.counted = this.token; this.ml.played(this.trackOf(this.cur)); }
+  }
+  /** replace the queue with a list and play it from the top (album / artist / mix) */
+  playList(items) { this.queue = items; this.idx = 0; this.saveQueue(); this.playIdx(0); this.d.toast(`กำลังเล่น ${items.length} เพลง`, { ms: 1500 }); }
+  /** play with the screen off: phones stop the page's sound processing when locked, so play the file directly (no DSP) */
+  bgMode() { return !!this.opt.bg; }
+  async setBg(on) {
+    this.opt.bg = !!on; this.saveOpt(); this.renderDsp();
+    if (this.cur && this.cur.src === 'drive' && this.active && this.playing) { const t = this.active.a.currentTime; await this.playIdx(this.idx); try { this.active.a.currentTime = t; } catch { } }
   }
   saveDsp() { this.LS.set('hifiDsp', this.st); }
   saveOpt() { this.LS.set('hifiOpt', this.opt); }
@@ -82,6 +63,7 @@ export class HiFi {
     this.dsp.out.connect(this.split); this.split.connect(this.anL, 0); this.split.connect(this.anR, 1); this.dsp.out.connect(this.anS);
     // two decks for crossfades + one for radio
     this.decks = [0, 1].map(() => this.makeDeck(true));
+    this.plain = this.makeDeck(false); this.plain.plain = true; // one direct element: keeps playing when the screen is locked
     this.radio = this.makeDeck(true); this.radioPlain = new Audio(); this.radioPlain.preload = 'none';
     this.radioPlain.addEventListener('playing', () => this.onRadioState('play'));
     this.radioPlain.addEventListener('error', () => this.radioFail());
@@ -98,7 +80,7 @@ export class HiFi {
     a.addEventListener('error', () => { if (deck === this.radio) { if (a.getAttribute('src')) this.radioRetryPlain(); } else if (deck === this.active) { this.d.toast('เล่นไฟล์นี้ไม่ได้ ข้ามไปเพลงถัดไป', { err: true }); this.next(true); } });
     return deck;
   }
-  applyVol() { if (!this.vol) return; const v = this.st.vol, pre = Math.pow(10, (this.opt.preamp || 0) / 20); this.vol.gain.setTargetAtTime(v * v * 1.25 * pre, this.ctx.currentTime, 0.03); if (this.yt) try { this.yt.setVolume(Math.round(v * 100)); } catch { } if (this.radioPlain) this.radioPlain.volume = Math.min(1, v); }
+  applyVol() { if (!this.vol) return; const v = this.st.vol, pre = Math.pow(10, (this.opt.preamp || 0) / 20); this.vol.gain.setTargetAtTime(v * v * 1.25 * pre, this.ctx.currentTime, 0.03); if (this.yt) try { this.yt.setVolume(Math.round(v * 100)); } catch { } if (this.radioPlain) this.radioPlain.volume = Math.min(1, v); if (this.plain) this.plain.a.volume = Math.min(1, v); }
   applyPan() { if (this.pan) this.pan.pan.setTargetAtTime(this.opt.balance || 0, this.ctx.currentTime, 0.03); }
   setDsp(p) { Object.assign(this.st, p); if (this.dsp) this.dsp.set(this.st); this.saveDsp(); this.renderDsp(); if ('vol' in p) this.applyVol(); }
 
@@ -150,13 +132,19 @@ export class HiFi {
         this.stopYt(); this.stopRadio();
         const url = await this.urlFor(item);
         if (token !== this.token) return;
-        const old = this.active, deck = old === this.decks[0] ? this.decks[1] : this.decks[0];
+        if (this.bgMode()) {
+          const d = this.plain; if (this.active && this.active !== d) this.fadeAllOut();
+          d.item = item; d.a.src = url; d.a.volume = Math.min(1, this.st.vol); await d.a.play(); this.active = d;
+        } else {
+        const old = this.active && !this.active.plain ? this.active : null, deck = old === this.decks[0] ? this.decks[1] : this.decks[0];
+        if (this.plain && this.plain.a.src) { this.plain.a.pause(); }
         deck.item = item; deck.a.src = url; deck.a.currentTime = 0; deck.fading = false;
         await deck.a.play();
         const t = this.ctx.currentTime, xf = old && old.item && this.playing && old.fading ? Math.max(0.3, this.opt.crossfade) : 0.06;
         deck.g.gain.cancelScheduledValues(t); deck.g.gain.setValueAtTime(0.0001, t); deck.g.gain.linearRampToValueAtTime(1, t + xf);
         if (old && old !== deck) { old.g.gain.cancelScheduledValues(t); old.g.gain.setValueAtTime(old.g.gain.value, t); old.g.gain.linearRampToValueAtTime(0, t + xf); setTimeout(() => { if (old !== this.active) old.a.pause(); }, xf * 1000 + 100); }
         this.active = deck;
+        }
       }
       this.playing = true; this.loading = false; this.d.onActive(true);
       this.media(); this.renderDisplay(); this.renderList(); this.preloadNext();
@@ -167,7 +155,7 @@ export class HiFi {
   }
   checkFade(deck) {
     // start the next song early so the two overlap (crossfade); 0 s = straight join
-    if (deck !== this.active || deck.fading || !this.playing || this.opt.crossfade <= 0) return;
+    if (deck !== this.active || deck.plain || deck.fading || !this.playing || this.opt.crossfade <= 0) return;
     const a = deck.a; if (!isFinite(a.duration) || a.duration < 20) return;
     if (a.duration - a.currentTime <= this.opt.crossfade) { const j = this.nextIndex(true); if (j < 0 || (this.queue[j] && this.queue[j].src !== 'drive')) return; deck.fading = true; this.playIdx(j); }
   }
@@ -175,7 +163,7 @@ export class HiFi {
     const j = this.nextIndex(true), it = this.queue[j];
     if (it && it.src === 'drive' && !it.url && it !== this.cur) { try { const be = this.d.getBe(it); await be.file(it.id, it.modified); } catch { } }
   }
-  fadeAllOut() { if (!this.decks) return; const t = this.ctx.currentTime; for (const d of this.decks) { d.g.gain.setTargetAtTime(0, t, 0.05); setTimeout(() => d.a.pause(), 300); } this.active = null; }
+  fadeAllOut() { if (!this.decks) return; const t = this.ctx.currentTime; for (const d of this.decks) { d.g.gain.setTargetAtTime(0, t, 0.05); setTimeout(() => d.a.pause(), 300); } if (this.plain) this.plain.a.pause(); this.active = null; }
   pause() {
     if (!this.cur) return;
     if (this.cur.src === 'yt' && this.yt) this.yt.pauseVideo();
@@ -272,6 +260,13 @@ export class HiFi {
   open() {
     if (!this.built) this.build();
     this.root.hidden = false; this.ensureAudio(); this.renderAll(); this.loop();
+    if (!this.synced) { this.synced = true; this.ml.sync(); }
+    let lastDraw = 0;
+    this.ml.scan((done, todo) => {
+      if (!this.isOpen() || this.tab !== 'lib') return;
+      const el = this.$('.ml-scan'); if (el && done < todo) el.lastChild.textContent = ` อ่านข้อมูลเพลง ${done}/${todo}`;
+      if (Date.now() - lastDraw > 6000 || done >= todo) { lastDraw = Date.now(); if (!this.root.querySelector('.ml-form')) this.renderList(); }
+    });
   }
   close() { this.root.hidden = true; cancelAnimationFrame(this.raf); this.raf = 0; }
   isOpen() { return this.root && !this.root.hidden; }
@@ -284,13 +279,14 @@ export class HiFi {
       <div class="hf-top">
         <button class="hf-power" data-a="close" title="กลับไปคาราโอเกะ">${I('power')}<small>KARAOKE</small></button>
         <div class="hf-brand"><b>KOMOL</b><span>Hi-Fi NETWORK AMPLIFIER</span></div>
+        <button class="hf-bg" data-a="bg" title="ฟังตอนปิดหน้าจอ: เล่นไฟล์ตรง ไม่ผ่านชุดปรุงเสียง (มือถือ/iPad หยุดชุดปรุงเสียงเมื่อล็อกจอ)"><i class="led"></i>${I('lock')}<span>ฟังตอนปิดจอ</span></button>
         <div class="hf-inputs">${[['lib', 'DRIVE'], ['radio', 'RADIO'], ['yt', 'YOUTUBE']].map(([k, t]) => `<button data-src="${k}"><i class="led"></i>${t}</button>`).join('')}</div>
       </div>
       <div class="hf-face">
         <canvas class="hf-vu" data-ch="0" width="340" height="200"></canvas>
         <div class="hf-display">
           <div class="hf-yt" hidden></div>
-          <div class="hf-now"><div class="hf-cover"></div><div class="hf-meta"><div class="hf-src"></div><div class="hf-title"></div><div class="hf-artist"></div></div></div>
+          <div class="hf-now"><div class="hf-cover"></div><div class="hf-meta"><div class="hf-src"></div><div class="hf-title"></div><div class="hf-artist"></div></div><button class="hf-fav" data-a="favnow" title="เพลงโปรด">${I('heart')}</button></div>
           <canvas class="hf-spec" width="600" height="70"></canvas>
           <div class="hf-time"><span class="t0">--:--</span><div class="hf-seek"><i></i></div><span class="t1">--:--</span></div>
           <div class="hf-chips"></div>
@@ -382,7 +378,10 @@ export class HiFi {
   }
   onClick(e) {
     const b = e.target.closest('button,[data-play],[data-q]'); if (!b) return;
+    if (b.dataset.ml != null) return this.lib.click(b);
     const a = b.dataset.a;
+    if (a === 'favnow') { if (this.cur && this.cur.src !== 'radio') { const on = this.ml.toggleFav(this.trackOf(this.cur)); this.d.toast(on ? '♥ เก็บเป็นเพลงโปรดแล้ว' : 'เอาออกจากเพลงโปรดแล้ว', { ms: 1200 }); this.renderDisplay(); } return; }
+    if (a === 'bg') return this.setBg(!this.opt.bg);
     if (a === 'close') return this.close();
     if (a === 'play') return this.toggle();
     if (a === 'next') return this.next(false);
@@ -400,7 +399,10 @@ export class HiFi {
     const it = this.rowItems[+row.dataset.i]; if (!it) return;
     if (b.dataset.act === 'add') return this.add(it);
     if (b.dataset.act === 'next') return this.add(it, { next: true });
+    if (b.dataset.act === 'fav' && it.src !== 'radio') { const on = this.ml.toggleFav(this.trackOf(it)); b.classList.toggle('on', on); this.d.toast(on ? '♥ เก็บเป็นเพลงโปรดแล้ว' : 'เอาออกจากเพลงโปรดแล้ว', { ms: 1200 }); return; }
     if (b.dataset.act === 'fav') { this.toggleFav(it); return this.renderList(); }
+    if (b.dataset.act === 'save') { b.disabled = true; this.ml.addYt(['https://youtu.be/' + it.v]).then((r) => this.d.toast(r.added ? 'บันทึกเข้าคลังเพลงแล้ว' : 'มีในคลังเพลงแล้ว', { ms: 1500 })).catch((e) => this.d.toast(e.message, { err: true })).finally(() => (b.disabled = false)); return; }
+    if (b.dataset.act === 'unsave') { this.ml.removeYt([it.v]).then(() => this.renderList()).catch((e) => this.d.toast(e.message, { err: true })); return; }
     if (b.dataset.act === 'del') { const i = +row.dataset.qi; this.queue.splice(i, 1); if (i < this.idx) this.idx--; this.saveQueue(); return this.renderList(); }
     if (this.tab === 'queue') return this.playIdx(+row.dataset.qi);
     if (this.tab === 'pl' && it.pl) { this.add(it.items, { playNow: true }); return; }
@@ -426,6 +428,7 @@ export class HiFi {
     this.$('[data-a="shuffle"]').classList.toggle('on', this.opt.shuffle);
     const rp = this.$('[data-a="repeat"]'); rp.classList.toggle('on', this.opt.repeat !== 'off'); rp.innerHTML = this.d.icon(this.opt.repeat === 'one' ? 'repeat-1' : 'repeat');
     this.root.querySelectorAll('.hf-inputs button').forEach((b) => b.classList.toggle('on', this.cur ? (this.cur.src === 'drive' ? 'lib' : this.cur.src) === b.dataset.src : false));
+    this.root.querySelectorAll('[data-a="bg"]').forEach((b) => b.classList.toggle('on', this.bgMode()));
     this.root.querySelectorAll('.hf-tabs [data-htab]').forEach((b) => b.classList.toggle('on', b.dataset.htab === this.tab));
     // knob
     const n = s.vol; this.$('.hf-kcap').style.transform = `rotate(${-135 + 270 * n}deg)`; this.$('.hf-kval').textContent = Math.round(n * 100);
@@ -440,8 +443,8 @@ export class HiFi {
       if (s.preset && s.preset !== 'flat') c.push('EQ ' + EQ_PRESETS[s.preset][0]); else if (!s.preset && s.eq.some((g) => g)) c.push('EQ ปรับเอง');
       if (s.enhancer) c.push('ENHANCER'); if (s.loudness) c.push('LOUDNESS'); if (s.bassExt) c.push('BASS EXT'); if (s.vocalCut) c.push('VOCAL CUT');
     }
-    const noDsp = this.cur && (this.cur.src === 'yt' || (this.cur.src === 'radio' && !this.radioCors));
-    this.$('.hf-chips').innerHTML = (noDsp ? '<i class="warn">DSP ใช้กับแหล่งนี้ไม่ได้</i>' : '') + c.map((t) => `<i>${esc(t)}</i>`).join('');
+    const noDsp = this.cur && (this.cur.src === 'yt' || (this.cur.src === 'radio' && !this.radioCors)), bgOn = this.cur && this.cur.src === 'drive' && this.bgMode();
+    this.$('.hf-chips').innerHTML = (bgOn ? '<i class="warn">โหมดฟังตอนปิดจอ · ไม่ใช้ DSP</i>' : noDsp ? '<i class="warn">DSP ใช้กับแหล่งนี้ไม่ได้</i>' : '') + c.map((t) => `<i>${esc(t)}</i>`).join('');
   }
   renderDisplay() {
     if (!this.built) return;
@@ -451,6 +454,7 @@ export class HiFi {
     this.$('.hf-src').textContent = this.loading ? 'LOADING…' : it ? ({ drive: (it.ext || 'audio').toUpperCase() + ' · DRIVE', radio: 'RADIO · LIVE', yt: 'YOUTUBE' }[it.src] || '') + (this.playing ? '  ▶' : '  ❚❚') : 'STANDBY';
     const cv = this.$('.hf-cover'); cv.style.backgroundImage = it && it.cover ? `url("${it.cover}")` : ''; cv.classList.toggle('none', !(it && it.cover));
     this.$('.hf-play').innerHTML = this.d.icon(this.playing ? 'pause' : 'play');
+    const fv = this.$('.hf-fav'); fv.hidden = !it || it.src === 'radio'; fv.classList.toggle('on', !!it && this.ml.isFav(this.trackOf(it)));
     this.$('.qn').textContent = this.queue.length || '';
     const note = this.tab === 'yt' ? 'YouTube อาจมีโฆษณา และใส่ DSP ไม่ได้' : this.tab === 'radio' ? 'วิทยุมีโฆษณาของสถานี · บางสถานีใส่ DSP ได้' : 'ไม่มีโฆษณา · ใช้ DSP ได้เต็มที่';
     this.$('.hf-adnote').textContent = note;
@@ -459,14 +463,11 @@ export class HiFi {
   async renderList() {
     if (!this.built) return;
     const q = this.$('.hf-search input').value.trim().toLowerCase(), box = this.$('.hf-list');
-    this.$('.hf-search input').placeholder = { lib: 'ค้นหาเพลงในคลัง (MP3 / FLAC / WAV / M4A)…', queue: 'ค้นหาในคิว…', pl: 'ค้นหาเพลย์ลิสต์…', radio: 'ค้นชื่อสถานี (เว้นว่าง = สถานีไทยยอดนิยม)…', yt: 'ค้นจากสารบัญ YouTube หรือวางลิงก์…' }[this.tab];
+    this.$('.hf-search input').placeholder = { lib: 'ค้นหาเพลง ศิลปิน อัลบั้ม…', queue: 'ค้นหาในคิว…', pl: 'ค้นหาเพลย์ลิสต์…', radio: 'ค้นชื่อสถานี (เว้นว่าง = สถานีไทยยอดนิยม)…', yt: 'ค้นจากสารบัญ YouTube หรือวางลิงก์…' }[this.tab];
     this.$('.hf-addall').hidden = !(this.tab === 'lib' || this.tab === 'yt');
     let items = [];
-    if (this.tab === 'lib') {
-      const lib = this.d.getLibrary().filter((s) => s.kind === 'audio');
-      items = (q ? lib.filter((s) => (s._q || (s.title + ' ' + s.artist).toLowerCase()).includes(q)) : lib).slice(0, 400).map((s) => this.fromSong(s));
-      if (!lib.length) { box.innerHTML = '<p class="hf-empty">ยังไม่มีไฟล์เพลง (MP3 / FLAC / WAV / M4A) ในคลัง · เพิ่มได้จาก ⚙ ตั้งค่า → เพิ่มเพลงใหม่</p>'; this.rowItems = []; this.lastItems = []; return; }
-    } else if (this.tab === 'queue') {
+    if (this.tab === 'lib') return this.lib.render(box, q);
+    if (this.tab === 'queue') {
       items = this.queue.map((x, i) => ({ ...x, qi: i })).filter((x) => !q || (x.title + ' ' + x.artist).toLowerCase().includes(q));
       if (!this.queue.length) { box.innerHTML = '<p class="hf-empty">คิวว่าง · แตะเพลงจากคลัง วิทยุ หรือ YouTube เพื่อเล่น</p>'; this.rowItems = []; return; }
     } else if (this.tab === 'pl') {
@@ -490,7 +491,7 @@ export class HiFi {
     box.innerHTML = items.map((it, i) => `<div class="hf-item${this.key(it) === curKey && (this.tab !== 'queue' || it.qi === this.idx) ? ' cur' : ''}" data-i="${i}"${it.qi != null ? ` data-qi="${it.qi}"` : ''} data-play>
       <div class="hf-ic"${it.cover ? ` style="background-image:url('${esc(it.cover)}')"` : ''}>${it.cover ? '' : this.d.icon(it.pl ? 'list-music' : it.src === 'radio' ? 'radio' : it.src === 'yt' ? 'youtube' : 'music')}</div>
       <div class="hf-it"><b>${esc(it.title)}</b><small>${esc(it.artist || '')}${it.ext ? ' · ' + esc(it.ext.toUpperCase()) : ''}</small></div>
-      <div class="hf-acts">${this.tab === 'queue' ? `<button data-act="del" title="เอาออกจากคิว">${this.d.icon('x')}</button>` : it.pl ? '' : `${it.src === 'radio' ? `<button data-act="fav" class="${it.fav ? 'on' : ''}" title="สถานีโปรด">${this.d.icon('heart')}</button>` : `<button data-act="next" title="เล่นต่อจากเพลงนี้">${this.d.icon('list-ordered')}</button>`}<button data-act="add" title="เพิ่มเข้าคิว">${this.d.icon('list-plus')}</button>`}</div>
+      <div class="hf-acts">${this.tab === 'queue' ? `<button data-act="del" title="เอาออกจากคิว">${this.d.icon('x')}</button>` : it.pl ? '' : `${it.src === 'radio' ? `<button data-act="fav" class="${it.fav ? 'on' : ''}" title="สถานีโปรด">${this.d.icon('heart')}</button>` : `${it.src === 'yt' && this.tab === 'yt' ? `<button data-act="save" title="บันทึกเข้าคลังเพลง">${this.d.icon('library')}</button>` : ''}<button data-act="next" title="เล่นต่อจากเพลงนี้">${this.d.icon('list-ordered')}</button>`}<button data-act="add" title="เพิ่มเข้าคิว">${this.d.icon('list-plus')}</button>`}</div>
     </div>`).join('');
   }
   key(it) { return it.src + ':' + (it.id || it.v || it.url); }
@@ -505,7 +506,7 @@ export class HiFi {
     const tick = (now) => {
       this.raf = requestAnimationFrame(tick);
       const dt = Math.min(0.1, (now - last) / 1000); last = now;
-      const fake = this.cur && this.playing && (this.cur.src === 'yt' || (this.cur.src === 'radio' && !this.radioCors));
+      const fake = this.cur && this.playing && (this.cur.src === 'yt' || (this.cur.src === 'radio' && !this.radioCors) || (this.active && this.active.plain && this.cur.src === 'drive'));
       for (const [ch, an] of [[0, this.anL], [1, this.anR]]) {
         let db = -40;
         if (an && !fake) { an.getFloatTimeDomainData(buf); let s = 0; for (let i = 0; i < buf.length; i++) s += buf[i] * buf[i]; db = 20 * Math.log10(Math.sqrt(s / buf.length) + 1e-6) + 18; }
