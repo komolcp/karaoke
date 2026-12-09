@@ -2,6 +2,7 @@
 // Sources: songs in the Drive library (full DSP, no ads), internet radio, YouTube (official player).
 import { HiFiDSP, EQ_PRESETS, EQ_LABELS, FIELDS, DEFAULT_STATE } from './hifidsp.js';
 import { loadApi } from './youtube.js';
+import { RetroFace, SKINS } from './hifiretro.js';
 
 const RADIO_HOSTS = ['de1', 'fi1', 'nl1', 'at1', 'de2'];
 const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', flac: 'audio/flac' };
@@ -55,7 +56,7 @@ export class HiFi {
   constructor(deps) {
     this.d = deps; this.LS = deps.LS;
     this.st = { ...DEFAULT_STATE, ...this.LS.get('hifiDsp', {}) };
-    this.opt = { crossfade: 4, shuffle: false, repeat: 'all', theme: 'champagne', ...this.LS.get('hifiOpt', {}) };
+    this.opt = { crossfade: 4, shuffle: false, repeat: 'all', theme: 'champagne', skin: 'amp', balance: 0, preamp: 0, ...this.LS.get('hifiOpt', {}) };
     this.queue = this.LS.get('hifiQueue', []); this.idx = Math.min(this.LS.get('hifiIdx', 0), Math.max(0, this.queue.length - 1));
     this.favRadio = this.LS.get('hifiRadioFav', []);
     this.playing = false; this.cur = null; this.tab = 'lib'; this.urls = []; this.vu = [0, 0]; this.peak = [0, 0];
@@ -71,8 +72,10 @@ export class HiFi {
     if (this.ctx === ctx) return ctx;
     this.ctx = ctx;
     this.dsp = this.d.getDsp ? this.d.getDsp() : new HiFiDSP(ctx);
-    this.vol = ctx.createGain(); this.vol.connect(this.dsp.input);
-    this.dsp.set(this.st); this.applyVol();
+    this.vol = ctx.createGain();
+    this.pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null; // balance
+    if (this.pan) { this.vol.connect(this.pan); this.pan.connect(this.dsp.input); } else this.vol.connect(this.dsp.input);
+    this.dsp.set(this.st); this.applyVol(); this.applyPan();
     // meters read the final sound
     this.split = ctx.createChannelSplitter(2); this.anL = ctx.createAnalyser(); this.anR = ctx.createAnalyser(); this.anS = ctx.createAnalyser();
     this.anL.fftSize = this.anR.fftSize = 1024; this.anS.fftSize = 2048; this.anS.smoothingTimeConstant = 0.75;
@@ -91,10 +94,12 @@ export class HiFi {
     const deck = { a, g, item: null };
     a.addEventListener('ended', () => { if (deck === this.active) this.next(true); });
     a.addEventListener('timeupdate', () => this.checkFade(deck));
+    a.addEventListener('loadedmetadata', () => { const it = deck.item; if (!it || deck === this.radio || !isFinite(a.duration)) return; it.dur = a.duration; if (it.size) it.kbps = Math.round((it.size * 8) / a.duration / 1000); this.saveQueue(); this.retro && this.retro.render(); });
     a.addEventListener('error', () => { if (deck === this.radio) { if (a.getAttribute('src')) this.radioRetryPlain(); } else if (deck === this.active) { this.d.toast('เล่นไฟล์นี้ไม่ได้ ข้ามไปเพลงถัดไป', { err: true }); this.next(true); } });
     return deck;
   }
-  applyVol() { if (!this.vol) return; const v = this.st.vol; this.vol.gain.setTargetAtTime(v * v * 1.25, this.ctx.currentTime, 0.03); if (this.yt) try { this.yt.setVolume(Math.round(v * 100)); } catch { } if (this.radioPlain) this.radioPlain.volume = Math.min(1, v); }
+  applyVol() { if (!this.vol) return; const v = this.st.vol, pre = Math.pow(10, (this.opt.preamp || 0) / 20); this.vol.gain.setTargetAtTime(v * v * 1.25 * pre, this.ctx.currentTime, 0.03); if (this.yt) try { this.yt.setVolume(Math.round(v * 100)); } catch { } if (this.radioPlain) this.radioPlain.volume = Math.min(1, v); }
+  applyPan() { if (this.pan) this.pan.pan.setTargetAtTime(this.opt.balance || 0, this.ctx.currentTime, 0.03); }
   setDsp(p) { Object.assign(this.st, p); if (this.dsp) this.dsp.set(this.st); this.saveDsp(); this.renderDsp(); if ('vol' in p) this.applyVol(); }
 
   /* ---------- queue ---------- */
@@ -126,6 +131,7 @@ export class HiFi {
     const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     const cov = coverFromBytes(u8.subarray(0, Math.min(u8.length, 2 * 1024 * 1024)));
     item.cover = cov ? URL.createObjectURL(cov) : '';
+    item.size = u8.length;
     const url = URL.createObjectURL(new Blob([u8], { type: MIME[item.ext] || 'audio/mpeg' }));
     this.urls.push(url); if (this.urls.length > 6) URL.revokeObjectURL(this.urls.shift());
     return url;
@@ -319,6 +325,7 @@ export class HiFi {
             <label>เพลงต่อกันแบบเฟด <input type="range" min="0" max="10" step="1" data-x="crossfade"> <b class="xv"></b></label>
             <label><input type="checkbox" data-x="karaoke"> ใช้เสียงไฮไฟนี้กับคาราโอเกะด้วย</label>
             <label>สีเครื่อง <select data-x="theme"><option value="champagne">แชมเปญโกลด์</option><option value="black">ดำ</option><option value="silver">เงิน</option></select></label>
+            <label>หน้ากาก <select data-x="skin">${SKINS.map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
           </div>
         </div>
       </div>
@@ -342,8 +349,10 @@ export class HiFi {
     this.$('[data-x="karaoke"]').addEventListener('change', (e) => { this.d.setKaraokeDsp(e.target.checked); this.renderDsp(); });
     this.$('[data-x="theme"]').addEventListener('change', (e) => { this.opt.theme = e.target.value; this.saveOpt(); this.applyTheme(); });
     this.$('.hf-seek').addEventListener('pointerdown', (e) => { if (!this.active || !this.cur || this.cur.src !== 'drive') return; const r = e.currentTarget.getBoundingClientRect(); const a = this.active.a; if (isFinite(a.duration)) a.currentTime = ((e.clientX - r.left) / r.width) * a.duration; });
+    this.$('[data-x="skin"]').addEventListener('change', (e) => this.setSkin(e.target.value));
     this.knob();
-    this.applyTheme();
+    this.retro = new RetroFace(this); this.retro.build(root);
+    this.applyTheme(); this.applySkin();
     document.addEventListener('keydown', (e) => {
       if (!this.isOpen() || /INPUT|SELECT|TEXTAREA/.test(document.activeElement && document.activeElement.tagName)) return;
       if (e.key === ' ') { e.preventDefault(); this.toggle(); } else if (e.key === 'ArrowRight') this.next(false); else if (e.key === 'ArrowLeft') this.prev();
@@ -351,6 +360,19 @@ export class HiFi {
     });
   }
   applyTheme() { this.root.dataset.theme = this.opt.theme; }
+  /** amp faceplate or one of the retro player skins; the YouTube player must stay visible, so it moves with the faceplate */
+  applySkin() {
+    const sk = SKINS.some(([k]) => k === this.opt.skin) ? this.opt.skin : 'amp';
+    this.root.dataset.skin = sk;
+    const box = this.root.querySelector('.hf-yt'), home = sk === 'amp' ? this.root.querySelector('.hf-display') : this.root.querySelector('.rt-main .rt-body');
+    if (box.parentElement !== home) {
+      const wasYt = this.yt && this.cur && this.cur.src === 'yt';
+      if (this.yt) { try { this.yt.destroy(); } catch { } this.yt = null; box.innerHTML = ''; }
+      home.insertBefore(box, home.firstChild);
+      if (wasYt) this.playIdx(this.idx);
+    }
+  }
+  setSkin(k) { this.opt.skin = k; this.saveOpt(); this.applySkin(); this.renderAll(); }
   knob() {
     const k = this.$('.hf-knob'); let start = null;
     k.addEventListener('pointerdown', (e) => { e.preventDefault(); k.setPointerCapture(e.pointerId); start = { y: e.clientY, v: this.st.vol }; });
@@ -400,7 +422,7 @@ export class HiFi {
     this.root.querySelectorAll('.hf-sliders input').forEach((r) => { const g = s.eq[+r.dataset.band]; r.value = g; r.parentElement.querySelector('.v').textContent = (g > 0 ? '+' : '') + g; });
     this.$('[data-x="width"]').value = s.width; this.$('.wv').textContent = Math.round(s.width * 100) + '%';
     this.$('[data-x="crossfade"]').value = this.opt.crossfade; this.$('.xv').textContent = this.opt.crossfade ? this.opt.crossfade + ' วิ' : 'ต่อกันทันที';
-    this.$('[data-x="karaoke"]').checked = !!this.d.getKaraokeDsp(); this.$('[data-x="theme"]').value = this.opt.theme;
+    this.$('[data-x="karaoke"]').checked = !!this.d.getKaraokeDsp(); this.$('[data-x="theme"]').value = this.opt.theme; this.$('[data-x="skin"]').value = this.opt.skin;
     this.$('[data-a="shuffle"]').classList.toggle('on', this.opt.shuffle);
     const rp = this.$('[data-a="repeat"]'); rp.classList.toggle('on', this.opt.repeat !== 'off'); rp.innerHTML = this.d.icon(this.opt.repeat === 'one' ? 'repeat-1' : 'repeat');
     this.root.querySelectorAll('.hf-inputs button').forEach((b) => b.classList.toggle('on', this.cur ? (this.cur.src === 'drive' ? 'lib' : this.cur.src) === b.dataset.src : false));
@@ -409,6 +431,7 @@ export class HiFi {
     const n = s.vol; this.$('.hf-kcap').style.transform = `rotate(${-135 + 270 * n}deg)`; this.$('.hf-kval').textContent = Math.round(n * 100);
     this.$('.hf-kring').style.setProperty('--p', n);
     this.renderChips();
+    if (this.retro) this.retro.render();
   }
   renderChips() {
     const s = this.st, c = [];
@@ -477,7 +500,7 @@ export class HiFi {
   loop() {
     if (this.raf) return;
     const vuL = this.root.querySelector('.hf-vu[data-ch="0"]'), vuR = this.root.querySelector('.hf-vu[data-ch="1"]'), spec = this.$('.hf-spec');
-    const buf = new Float32Array(1024), fbuf = new Uint8Array(1024);
+    const buf = new Float32Array(1024), fbuf = new Uint8Array(1024), tbuf = new Float32Array(2048);
     let last = performance.now();
     const tick = (now) => {
       this.raf = requestAnimationFrame(tick);
@@ -509,6 +532,7 @@ export class HiFi {
       else if (this.cur && this.cur.src === 'yt' && this.yt && this.yt.getCurrentTime) { try { t0 = this.yt.getCurrentTime(); t1 = this.yt.getDuration(); } catch { } }
       else if (this.cur && this.cur.src === 'radio') { t0 = (this.radioCors ? this.radio.a : this.radioPlain).currentTime; }
       this.$('.t0').textContent = this.cur ? fmt(t0) : '--:--'; this.$('.t1').textContent = this.cur && this.cur.src === 'radio' ? 'LIVE' : fmt(t1);
+      if (this.opt.skin !== 'amp') { if (this.anS && !fake) this.anS.getFloatTimeDomainData(tbuf); this.retro.frame(now, t0, t1, fbuf, tbuf, fake, dt); }
       this.$('.hf-seek i').style.width = isFinite(t1) && t1 > 0 ? (t0 / t1) * 100 + '%' : this.cur && this.cur.src === 'radio' ? '100%' : '0';
     };
     this.raf = requestAnimationFrame(tick);

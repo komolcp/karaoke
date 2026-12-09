@@ -112,7 +112,7 @@ export class HiFiDSP {
     const s = (this.state = { ...this.state, ...st });
     this.ramp(this.direct.gain, s.pure ? 1 : 0); this.ramp(this.proc.gain, s.pure ? 0 : 1);
     this.ramp(this.exGain.gain, s.enhancer ? 0.22 : 0);
-    s.eq.forEach((g, i) => this.ramp(this.bands[i].gain, g));
+    s.eq.forEach((g, i) => this.ramp(this.bands[i].gain, s.eqOn === false ? 0 : g));
     const lk = s.loudness ? Math.max(0, (1 - s.vol) * 11) : 0;
     this.ramp(this.loudLo.gain, lk); this.ramp(this.loudHi.gain, lk * 0.5);
     this.ramp(this.bassX.gain, s.bassExt ? 6 : 0);
