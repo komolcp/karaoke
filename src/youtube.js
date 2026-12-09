@@ -1,6 +1,6 @@
 // YouTube: official IFrame player (no downloading), link parsing, song objects for YouTube clips.
 let apiPromise = null;
-function loadApi() {
+export function loadApi() {
   if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
   if (apiPromise) return apiPromise;
   apiPromise = new Promise((res, rej) => {

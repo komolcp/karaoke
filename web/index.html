@@ -32,6 +32,7 @@
   </nav>
   <div class="topbtns">
     <button id="roomChip" class="roomchip" title="ระบบห้อง">…</button>
+    <button id="btnHifi" class="ghost hifi-btn" title="โหมดฟังเพลง Hi-Fi (แยกจากคาราโอเกะ)"><i data-i="speaker"></i><span class="lbl"> ฟังเพลง</span></button>
     <button id="btnSettings" class="ghost" title="ตั้งค่า"><i data-i="settings"></i><span class="lbl"> ตั้งค่า</span></button>
     <button id="btnQuit" class="ghost quit" title="ปิดโปรแกรม"><svg class="ico-power" viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true"><path d="M12 3v9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/><path d="M6.3 6.9a8 8 0 1 0 11.4 0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg><span class="lbl"> ปิด</span></button>
   </div>
@@ -418,6 +419,7 @@
     </div>
   </div>
 </div>
+<button id="hifiChip" class="hifi-chip" hidden title="เปิดโหมดฟังเพลง"><i data-i="speaker"></i><span></span><b></b></button>
 <div id="job" class="job" hidden role="status" aria-live="polite">
   <div class="job-h"><span class="job-spin"></span><b id="jobTitle"></b><span id="jobPct" class="job-pct"></span><button id="jobMin" class="job-min" title="ย่อ/ขยาย">–</button></div>
   <div class="job-body">

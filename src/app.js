@@ -1,7 +1,10 @@
 import { DrumKit, PADS, KEYMAP } from './drums.js';
 import { buildKit } from './drumkit.js';
+import { HiFi } from './hifi.js';
+import { HiFiDSP } from './hifidsp.js';
 import { Sampler, DjBus, VoiceFx, VOICE_FX, FX_PADS, CUSTOM_SLOTS } from './sampler.js';
 const kit = new DrumKit();
+let hifi = null, hifiDsp = null, hifiActive = false;
 let wpSyncing = false, wpSyncAt = 0;
 let myImgs = [];
 const thumbUrls = new Map();
@@ -24,7 +27,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '3.8.0';
+const APP_VERSION = '3.9.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -38,7 +41,7 @@ const settings = {
   musicVol: LS.get('musicVol', 0.85), micVol: LS.get('micVol', 0.8), echo: LS.get('echo', 0.3), monitorMic: LS.get('monitorMic', false),
   micDevice: LS.get('micDevice', ''),
   guitarOn: LS.get('guitarOn', false), guitarCapo: LS.get('guitarCapo', 'auto'), guitarSimple: LS.get('guitarSimple', false), guitarDiagram: LS.get('guitarDiagram', true),
-  tuning: LS.get('tuning', 'std'), a4: LS.get('a4', 440), drumVol: LS.get('drumVol', 0.9), djVol: LS.get('djVol', 0.8), djToMaster: LS.get('djToMaster', false), djLatch: LS.get('djLatch', false), drumView: LS.get('drumView', 'kit'), drumToMaster: LS.get('drumToMaster', false), groupDup: LS.get('groupDup', true), ytInAll: LS.get('ytInAll', true), wallpaper: LS.get('wallpaper', 'nebula'), wpShuffle: LS.get('wpShuffle', false), wpPool: LS.get('wpPool', 'all'), imgFx: LS.get('imgFx', 'auto'), wpDrive: LS.get('wpDrive', true), showTitle: LS.get('showTitle', true),
+  tuning: LS.get('tuning', 'std'), a4: LS.get('a4', 440), drumVol: LS.get('drumVol', 0.9), hifiKaraoke: LS.get('hifiKaraoke', false), djVol: LS.get('djVol', 0.8), djToMaster: LS.get('djToMaster', false), djLatch: LS.get('djLatch', false), drumView: LS.get('drumView', 'kit'), drumToMaster: LS.get('drumToMaster', false), groupDup: LS.get('groupDup', true), ytInAll: LS.get('ytInAll', true), wallpaper: LS.get('wallpaper', 'nebula'), wpShuffle: LS.get('wpShuffle', false), wpPool: LS.get('wpPool', 'all'), imgFx: LS.get('imgFx', 'auto'), wpDrive: LS.get('wpDrive', true), showTitle: LS.get('showTitle', true),
 };
 const save = (k, v) => { settings[k] = v; LS.set(k, v); };
 
@@ -334,6 +337,8 @@ function wireGuitar() {
   $('gtTuner').onclick = () => { $('guitarModal').hidden = true; openTuner(); };
   $('btnTuner').onclick = () => openTuner();
   $('btnDrums').onclick = () => openDrums();
+  $('btnHifi').onclick = () => openHifi();
+  $('hifiChip').onclick = () => openHifi();
   $('btnDj').onclick = () => openDj();
   djInitUi();
   $('btnAddSongs').onclick = () => openAdd();
@@ -974,6 +979,8 @@ async function loadSongData(s, prog) {
 async function playSong(s, opts = {}) {
   const token = ++playToken;
   busy = true;
+  if (hifi && hifi.yieldToKaraoke()) toast('หยุดโหมดฟังเพลงชั่วคราว เพื่อเล่นคาราโอเกะ', { ms: 2000 });
+  if (settings.hifiKaraoke) ensureOutChain();
   if (settings.wpShuffle && !opts.resume) { // a different wallpaper for every song
     const src = settings.wpPool === 'img' ? myWallpapers() : settings.wpPool === 'anim' ? WALLPAPERS : WALLPAPERS.concat(myWallpapers());
     const pool = (src.length ? src : WALLPAPERS).filter((w) => w.id !== settings.wallpaper), w = pool[Math.floor(Math.random() * pool.length)];
@@ -1361,7 +1368,7 @@ async function startRoom() {
     onOther: (e) => { if (e === 'pl') loadPlaylists(true); if (e === 'fav') loadFavs(true); },
     onCmdFailed: () => toast('ส่งคำสั่งถึงเครื่อง Master ไม่สำเร็จ กำลังเชื่อมต่อใหม่… ลองกดอีกครั้ง', { err: true, ms: 5000 }),
   });
-  window.__karaoke = { kit, sampler, get djBus() { return djBus; }, get voiceFx() { return voiceFx; }, engine, stage, followTime, get library() { return library; }, get medley() { return medley; }, room, act, snapshot, get queue() { return queue; }, get follow() { return follow; }, get current() { return current; }, log: [] };
+  window.__karaoke = { kit, get hifi() { return hifi; }, get hifiDsp() { return hifiDsp; }, sampler, get djBus() { return djBus; }, get voiceFx() { return voiceFx; }, engine, stage, followTime, get library() { return library; }, get medley() { return medley; }, room, act, snapshot, get queue() { return queue; }, get follow() { return follow; }, get current() { return current; }, log: [] };
   renderRoom();
   try { await room.start(); }
   catch (e) { toast('ระบบห้องใช้ไม่ได้ตอนนี้ – ใช้งานเครื่องเดียวได้ตามปกติ (' + e.message + ')', { err: true, ms: 7000 }); }
@@ -1379,7 +1386,7 @@ async function keepAwake(on) {
 /* keep the screen on while it matters: playing, following a playing Master, or in a room with other devices
    (an iPad that dims and locks stops the page, drops out of the room and the others wait for it) */
 function wantAwake() {
-  if (isCopy() || jobActive) return true;
+  if (isCopy() || jobActive || hifiActive) return true;
   if (engine.kind && !engine.paused) return true;
   return !!(room && room.members && room.members.length > 1);
 }
@@ -2886,4 +2893,60 @@ async function syncWpDrive(force) {
     // an older Apps Script (no wpList): stay local, say it once in settings
     else if (/ไม่รู้จักคำสั่ง/.test(e.message)) { const el = $('wpInfo'); if (el) el.textContent += ' · การเก็บรูปใน Drive ต้องอัปเดต Apps Script เป็น 2.2'; }
   } finally { wpSyncing = false; }
+}
+
+
+/* ---------------- Hi-Fi music player + sound processor ---------------- */
+function getHifiDsp() {
+  const ctx = engine && engine.ctx; if (!ctx) return null;
+  if (!hifiDsp || hifiDsp.ctx !== ctx) {
+    hifiDsp = new HiFiDSP(ctx);
+    hifiDsp.set(LS.get('hifiDsp', {}));
+    hifiDsp.out.connect(ctx.destination); if (engine.recordDest) hifiDsp.out.connect(engine.recordDest);
+  }
+  return hifiDsp;
+}
+/** karaoke music -> kOut -> (Hi-Fi DSP or straight to the speakers) */
+function ensureOutChain() {
+  if (!engine || !engine.ctx || !engine.eqOut) return;
+  if (!engine.kOut) {
+    const kOut = engine.ctx.createGain();
+    const src = djBus ? djBus.duck : engine.eqOut;
+    src.disconnect(); src.connect(kOut);
+    engine.kOut = kOut;
+  }
+  engine.kOut.disconnect();
+  if (settings.hifiKaraoke) { const d = getHifiDsp(); engine.kOut.connect(d.input); }
+  else { engine.kOut.connect(engine.ctx.destination); if (engine.recordDest) engine.kOut.connect(engine.recordDest); }
+}
+function setKaraokeDsp(on) { save('hifiKaraoke', on); ensureOutChain(); toast(on ? 'คาราโอเกะใช้เสียงไฮไฟแล้ว (EQ / Sound Field / Enhancer)' : 'คาราโอเกะกลับเป็นเสียงปกติ', { ms: 2200 }); }
+function hifiChip() {
+  const c = $('hifiChip'); if (!c || !hifi) return;
+  const show = !!(hifi.cur && !hifi.isOpen());
+  c.hidden = !show; if (!show) return;
+  c.querySelector('span').textContent = hifi.cur.title || '';
+  c.querySelector('b').textContent = hifi.playing ? '▶' : '❚❚';
+  c.classList.toggle('playing', hifi.playing);
+}
+function openHifi() {
+  if (!hifi) {
+    hifi = new HiFi({
+      getCtx: () => { if (!engine || !engine.ctx) return null; if (engine.ctx.state !== 'running') engine.ctx.resume().catch(() => { }); return engine.ctx; },
+      getDsp: getHifiDsp,
+      getBe: (it) => { const s = library.find((x) => x.id === it.id); return s ? beOf(s) : be; },
+      getLibrary: () => library,
+      getPlaylists: () => { const m = new Map(library.map((s) => [s.id, s])); return playlists.map((p) => ({ name: p.name, songs: p.items.map((x) => m.get(x.id) || (String(x.id).startsWith('yt:') ? ytSong({ v: x.id.slice(3), title: x.title, channel: x.artist }) : null)).filter(Boolean) })); },
+      ytSearch: (q) => searchYtIndex(q).map((s) => ({ src: 'yt', v: s.ytId, title: s.title, artist: s.artist, cover: s.thumb })),
+      toast, LS, icon,
+      onActive: (on) => { hifiActive = on; keepAwake(on); hifiChip(); },
+      beforePlay: () => { if (!isCopy() && engine.kind && !engine.paused) act('pause'); },
+      setKaraokeDsp, getKaraokeDsp: () => settings.hifiKaraoke,
+    });
+    const origClose = hifi.close.bind(hifi);
+    hifi.close = () => { origClose(); hifiChip(); };
+    const origRender = hifi.renderDisplay.bind(hifi);
+    hifi.renderDisplay = () => { origRender(); hifiChip(); };
+  }
+  closeModals();
+  hifi.open(); hifiChip();
 }

@@ -212,7 +212,8 @@ export class DjBus {
     src.disconnect();
     src.connect(this.hp); this.hp.connect(this.lp); this.lp.connect(this.duck);
     this.lp.connect(this.send); this.send.connect(this.delay); this.delay.connect(this.fb); this.fb.connect(this.delay); this.delay.connect(this.wet); this.wet.connect(this.duck);
-    this.duck.connect(ctx.destination); if (engine.recordDest) this.duck.connect(engine.recordDest);
+    if (engine.kOut) this.duck.connect(engine.kOut); // the app's output chain (Hi-Fi DSP for karaoke)
+    else { this.duck.connect(ctx.destination); if (engine.recordDest) this.duck.connect(engine.recordDest); }
     this.filterV = 0; this.echoOn = false; this.talkOn = false;
   }
   /** v: -1 (muffled, low-pass) … 0 (off) … +1 (thin, high-pass) */
