@@ -1344,3 +1344,8 @@ body:has(#djModal:not([hidden])) .toast { pointer-events: none; opacity: .55; }
 }
 .hifi > .hf-panel, .hifi > .hf-amp, .hifi > .rt { flex-shrink: 0; }
 .hf-panel, .hf-list, .ml-top, .ml-shelf { min-width: 0; max-width: 100%; }
+/* v4.2.1: add-songs window above the Hi-Fi player */
+#addModal { z-index: 2700; }
+.ml-addmp3 { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 700; background: linear-gradient(135deg, #e8c27a, #b8893a) !important; color: #1a1206 !important; border: 0 !important; box-shadow: 0 4px 12px rgba(232,194,122,.25); }
+.ml-addmp3 .ico { width: 15px; height: 15px; }
+.hifi.drop::after { content: 'วางไฟล์ MP3 / FLAC ที่นี่ เพื่อเพิ่มเข้าคลังเพลง'; position: fixed; inset: 14px; border: 3px dashed #e8c27a; border-radius: 18px; background: rgba(12,11,9,.82); color: #f3e6c8; display: grid; place-items: center; font-size: 22px; font-weight: 700; z-index: 10; pointer-events: none; }

@@ -97,6 +97,10 @@ export async function buildSongs(entries, onStep) {
         if (ext !== 'kar' && !s.lyr) s.note = 'ไม่มีไฟล์เนื้อร้อง (.lyr)';
       } else {
         const mm = base.match(/^(.*?)\s+-\s+(.*)$/); if (mm) { s.artist = mm[1].trim(); s.title = mm[2].trim(); }
+        if (kind === 'audio') { // the song's own tags (ID3 / FLAC / M4A) beat the file name
+          const head = m.bytes ? m.bytes.subarray(0, 65536) : m.file ? new Uint8Array(await m.file.slice(0, 65536).arrayBuffer()) : null;
+          if (head) { const t = readTags(head, sizeOf(m), ext); if (t.title) s.title = t.title; if (t.artist) s.artist = t.artist; }
+        }
         s.lrc = findAux(byName, m.rel, 'lrc', '');
       }
     } catch { /* unreadable: keep the file name */ }
@@ -106,6 +110,7 @@ export async function buildSongs(entries, onStep) {
   }
   return songs;
 }
+import { readTags } from './musiclib.js';
 const tick = () => new Promise((r) => setTimeout(r, 0)); // let the screen repaint the progress
 const pick = (h) => { const o = {}; for (const k of ['title', 'artist', 'key', 'code']) if (h && h[k]) o[k] = String(h[k]).trim(); return o; };
 

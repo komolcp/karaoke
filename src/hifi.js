@@ -374,6 +374,10 @@ export class HiFi {
     this.$('[data-x="skin"]').addEventListener('change', (e) => this.setSkin(e.target.value));
     this.knob();
     this.retro = new RetroFace(this); this.retro.build(root);
+    // drop MP3 / FLAC files (or a folder's files) anywhere on the player to add them to the library
+    root.addEventListener('dragover', (e) => { if ([...(e.dataTransfer && e.dataTransfer.types || [])].includes('Files')) { e.preventDefault(); root.classList.add('drop'); } });
+    root.addEventListener('dragleave', (e) => { if (e.target === root || !root.contains(e.relatedTarget)) root.classList.remove('drop'); });
+    root.addEventListener('drop', (e) => { e.preventDefault(); root.classList.remove('drop'); const f = [...(e.dataTransfer.files || [])]; if (f.length && this.d.addMusic) this.d.addMusic(f); });
     this.applyTheme(); this.applySkin();
     document.addEventListener('keydown', (e) => {
       if (!this.isOpen() || /INPUT|SELECT|TEXTAREA/.test(document.activeElement && document.activeElement.tagName)) return;

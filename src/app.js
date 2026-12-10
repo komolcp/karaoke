@@ -27,7 +27,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '4.2.0';
+const APP_VERSION = '4.2.1';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -2388,8 +2388,18 @@ function drumKey(e) {
 
 /* ---------------- add new songs (with duplicate check) ---------------- */
 let addState = null;
-function openAdd() {
-  if (!be) return;
+const ADD_ALL = $('addFiles') ? $('addFiles').accept : '', ADD_AUDIO = '.mp3,.m4a,.flac,.wav,.ogg,.aac,.wma,.opus,.zip,.rar,audio/*';
+let addMusic = false; // opened from the Hi-Fi player: listening songs, stored under MP3/
+function openAdd(music = false) {
+  if (!be) { toast('ยังไม่ได้เชื่อมต่อ Google Drive', { err: true }); return; }
+  if (addMusic !== !!music) { addState = null; }
+  addMusic = !!music;
+  $('addModal').classList.toggle('music', addMusic);
+  $('addModal').querySelector('.sheet-head h2').innerHTML = icon('folder-plus') + (addMusic ? ' เพิ่มเพลงฟัง (MP3 / FLAC)' : ' เพิ่มเพลงใหม่');
+  $('addModal').querySelector('.sheet-body > .hint').textContent = addMusic
+    ? 'เลือกไฟล์ MP3 / FLAC / M4A / WAV ได้ทีละหลายไฟล์ ทั้งโฟลเดอร์ หรือไฟล์ .zip / .rar · ระบบตรวจเพลงซ้ำกับคลังก่อน แล้วอัปโหลดไว้ใน Drive โฟลเดอร์ MP3 (ชื่อโฟลเดอร์ย่อย = ชื่ออัลบั้ม) ทุกเครื่องเห็นทันที'
+    : 'เลือกไฟล์ชุดเพลง (.rar / .zip) ไฟล์เพลงหลายไฟล์ (EMK, MID+LYR+CUR, KAR, MP3, MP4) หรือทั้งโฟลเดอร์ ระบบอ่านไฟล์ในเครื่องนี้ ตรวจเพลงซ้ำกับคลังเพลงทุกคลัง แล้วอัปโหลดเฉพาะเพลงที่เลือก';
+  $('addFiles').accept = addMusic ? ADD_AUDIO : ADD_ALL;
   $('settings').hidden = true; $('addModal').hidden = false;
   if (!addState) { $('addResult').hidden = true; $('addStatus').textContent = ''; }
 }
@@ -2410,7 +2420,7 @@ async function addPicked(files) {
     const nNew = songs.filter((x) => x.on).length;
     job.done(`พบ ${songs.length.toLocaleString()} เพลง · ใหม่ ${nNew.toLocaleString()} เพลง`, 'ตรวจรายการ แล้วกด "เพิ่มเพลงลง Drive"', 2500);
     addState = { songs, filter: '' };
-    $('addDest').value = 'เพลงใหม่/' + (packName || new Date().toISOString().slice(0, 7));
+    $('addDest').value = (addMusic ? 'MP3/' : 'เพลงใหม่/') + (packName || (addMusic ? 'เพลงใหม่ ' : '') + new Date().toISOString().slice(0, 7));
     $('addOther').checked = false;
     say(`อ่านแล้ว ${songs.length.toLocaleString()} เพลง จาก ${entries.length.toLocaleString()} ไฟล์ · เทียบกับคลัง ${library.length.toLocaleString()} เพลง`);
     renderAdd(); $('addResult').hidden = false;
@@ -2483,6 +2493,7 @@ async function addUpload() {
     if (r.cancelled) job.fail(`หยุดแล้ว · เพิ่มไปแล้ว ${r.added.toLocaleString()} จาก ${pick.length.toLocaleString()} เพลง`, 'เปิดชุดเดิมอีกครั้งเพื่อเพิ่มเพลงที่เหลือ (ระบบข้ามเพลงที่เพิ่มแล้ว)');
     else job.done(`เพิ่มเพลงใหม่ ${r.added.toLocaleString()} เพลงแล้ว`, `เก็บที่ ${dest} · ทุกเครื่องจะเห็นเพลงใหม่`);
     $('addGo').disabled = false;
+    if (hifi) { hifi.ml.scan(); if (hifi.isOpen()) hifi.renderList(); }
   } catch (e) {
     say(''); job.fail('เพิ่มเพลงไม่สำเร็จ', e.message); $('addGo').disabled = false;
   }
@@ -2943,6 +2954,7 @@ function openHifi() {
       // music mode does not hold the screen on (lock the phone and keep listening) – only YouTube needs the screen
       onActive: (on) => { hifiActive = on; keepAwake(on && !!hifi && !!hifi.cur && hifi.cur.src === 'yt'); hifiChip(); },
       mainBe: () => be,
+      addMusic: (files) => { openAdd(true); if (files && files.length) addPicked(files); },
       beforePlay: () => { if (!isCopy() && engine.kind && !engine.paused) act('pause'); },
       setKaraokeDsp, getKaraokeDsp: () => settings.hifiKaraoke,
     });

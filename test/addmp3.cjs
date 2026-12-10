@@ -1,0 +1,30 @@
+// v4.2.1: "เพิ่ม MP3" button in the Hi-Fi library: pick MP3 files -> upload under MP3/ -> appear in the library with their tags
+const { chromium } = require('playwright'); const assert = require('assert');
+const OUT = process.argv[2], FILES = process.argv.slice(3);
+(async () => {
+  const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 1366, height: 900 } });
+  await ctx.addInitScript(() => { const set = (k, v) => localStorage.setItem('k.' + k, JSON.stringify(v)); set('driveBase', 'http://localhost:8787/drive/v3/files'); set('devAllowAnyUrl', true); set('url', 'http://localhost:8787/exec'); set('pin', '1234'); set('rtMock', 'ws://localhost:8787/rt'); });
+  const p = await ctx.newPage(); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
+  await p.goto('http://localhost:8787/'); await p.waitForFunction(() => window.__karaoke && window.__karaoke.library.filter((s) => s.kind === 'audio').length >= 2, null, { timeout: 60000 });
+  await p.click('#btnHifi'); await p.waitForSelector('#hifi:not([hidden])');
+  await p.click('#hifi [data-htab="lib"]'); await p.waitForTimeout(300);
+  assert.ok(await p.isVisible('#hifi .ml-addmp3'), 'button visible');
+  await p.click('#hifi .ml-addmp3'); await p.waitForSelector('#addModal:not([hidden])');
+  const vis = await p.evaluate(() => { const r = document.querySelector('#addPickFiles').getBoundingClientRect(); return document.elementFromPoint(r.x + 5, r.y + 5).closest('#addModal') !== null; }); console.log('add window above the player:', vis); assert.ok(vis);
+  console.log('title:', await p.textContent('#addModal h2'), '| accept:', await p.getAttribute('#addFiles', 'accept'));
+  await p.screenshot({ path: OUT + '/addmp3-open.png' });
+  await p.setInputFiles('#addFiles', FILES);
+  await p.waitForSelector('#addResult:not([hidden])', { timeout: 30000 });
+  const dest = await p.inputValue('#addDest'); console.log('dest:', dest, '| status:', await p.textContent('#addStatus')); assert.ok(/^MP3\//.test(dest));
+  await p.screenshot({ path: OUT + '/addmp3-list.png' });
+  await p.click('#addGo');
+  await p.waitForFunction(() => /เพิ่มเพลงใหม่แล้ว/.test(document.getElementById('addStatus').textContent), null, { timeout: 120000 });
+  console.log('status:', await p.textContent('#addStatus'));
+  await p.click('#addModal [data-close]');
+  await p.waitForFunction(() => window.__karaoke.hifi.ml.tracks().some((t) => t.title === 'Big Song' && t.album === 'My Upload Album'), null, { timeout: 30000 });
+  await p.click('#hifi [data-ml="v:albums"]'); await p.waitForTimeout(400);
+  console.log('albums:', JSON.stringify(await p.$$eval('#hifi .ml-card > b', (x) => x.map((e) => e.textContent))));
+  await p.screenshot({ path: OUT + '/addmp3-done.png' });
+  console.log('page errors:', JSON.stringify(errs)); assert.strictEqual(errs.length, 0);
+  await b.close(); console.log('ADD MP3 OK');
+})().catch((e) => { console.error('FAIL', e); process.exit(1); });

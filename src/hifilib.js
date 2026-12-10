@@ -34,11 +34,11 @@ export class LibView {
     const scan = ml.scanning && ml.todo ? `<span class="ml-scan">${I('loader')} อ่านข้อมูลเพลง ${ml.done}/${ml.todo}</span>` : '';
     const v = this.view.v, drill = !['home', 'songs', 'artists', 'albums', 'genres', 'years', 'favs'].includes(v);
     let h = `<div class="ml-top">${drill ? `<button class="ml-back" data-ml="back">${I('chevron-left')} กลับ</button>` : ''}<div class="ml-nav">${VIEWS.map(([k, t, ic]) => `<button data-ml="v:${k}" class="${k === v || (drill && this.stack.length && this.stack[0].v === k) ? 'on' : ''}">${I(ic)}${t}</button>`).join('')}</div>
-      <button class="ml-addyt" data-ml="addyt">${I('youtube')} เพิ่มลิงก์ YouTube</button>${scan}</div>`;
+      <button class="ml-addmp3" data-ml="addmp3">${I('folder-plus')} เพิ่ม MP3</button><button class="ml-addyt" data-ml="addyt">${I('youtube')} เพิ่มลิงก์ YouTube</button>${scan}</div>`;
     if (this.showAdd) h += `<div class="ml-form"><b>บันทึกคลิป / เพลย์ลิสต์ YouTube เข้าคลังเพลง</b><small>วางลิงก์ได้หลายบรรทัด (คลิปเดี่ยว หรือเพลย์ลิสต์ที่มี list=…) · เก็บแค่รายชื่อใน Google Sheet ไม่ดาวน์โหลดไฟล์ จึงไม่กินพื้นที่ Drive</small>
       <textarea rows="3" placeholder="https://www.youtube.com/watch?v=…&#10;https://www.youtube.com/playlist?list=…"></textarea>
       <div class="ml-frow"><input type="text" placeholder="ชื่ออัลบั้ม (เว้นว่าง = ใช้ชื่อเพลย์ลิสต์)"><button data-ml="addgo" class="primary">บันทึกเข้าคลัง</button><button data-ml="addyt">ปิด</button></div><p class="ml-msg"></p></div>`;
-    if (!tracks.length) { box.innerHTML = h + '<p class="hf-empty">ยังไม่มีเพลงในคลัง · เพิ่มไฟล์ MP3 / FLAC ได้จาก ⚙ ตั้งค่า → เพิ่มเพลงใหม่ หรือกด “เพิ่มลิงก์ YouTube”</p>'; this.hf.rowItems = []; this.hf.lastItems = []; return; }
+    if (!tracks.length) { box.innerHTML = h + '<p class="hf-empty">ยังไม่มีเพลงในคลัง · กด “เพิ่ม MP3” เพื่ออัปโหลดไฟล์เพลงจากเครื่องนี้ (หรือลากไฟล์มาวางที่หน้านี้) หรือกด “เพิ่มลิงก์ YouTube”</p>'; this.hf.rowItems = []; this.hf.lastItems = []; return; }
     const G = this.groups(tracks);
     let songs = null; // a song list at the bottom of the page (rows with the usual add / next buttons)
     const head = (title, sub, cov, list, round) => `<div class="ml-head">${this.cov(cov, round ? 'round big' : 'big')}<div><small>${sub[0]}</small><h2>${esc(title)}</h2><p>${sub[1]}</p>
@@ -120,6 +120,7 @@ export class LibView {
     const a = b.dataset.ml, hf = this.hf;
     if (a === 'back') return this.back();
     if (a.startsWith('v:')) { this.stack = []; this.view = { v: a.slice(2) }; hf.$('.hf-search input').value = ''; return hf.renderList(); }
+    if (a === 'addmp3') return hf.d.addMusic && hf.d.addMusic();
     if (a === 'addyt') { this.showAdd = !this.showAdd; await hf.renderList(); if (this.showAdd) hf.$('.ml-form textarea').focus(); return; }
     if (a === 'addgo') {
       const f = hf.$('.ml-form'), urls = f.querySelector('textarea').value.split(/[\s,]+/).filter((u) => /youtu\.?be|^[\w-]{11}$|list=/.test(u)), msg = f.querySelector('.ml-msg');
