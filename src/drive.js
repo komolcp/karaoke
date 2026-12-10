@@ -249,12 +249,14 @@ export class Backend {
       if (up.some((x) => x.id === pid)) { top = c; break; }
     }
     if (!top) return null;
-    const out = [], queue = [[top.id, 'MP3']]; let n = 0;
+    const out = [], queue = [[top.id, 'MP3', top.name]]; let n = 0;
+    out.folders = [];
     while (queue.length && n++ < 300) {
-      const [fid, path] = queue.shift();
+      const [fid, path, fname] = queue.shift();
+      out.folders.push({ id: fid, name: fname, path });
       for (const f of await this.driveList(`'${fid}' in parents and trashed = false`)) {
-        if (f.mimeType === FOLDER) { if (!/^[_.]/.test(f.name)) queue.push([f.id, path + '/' + f.name]); continue; }
-        if (/\.(mp3|m4a|flac|wav|ogg|oga|opus|aac|wma)$/i.test(f.name)) out.push({ id: f.id, name: f.name, size: +f.size || 0, modified: f.modifiedTime || '', folder: path });
+        if (f.mimeType === FOLDER) { if (!/^[_.]/.test(f.name)) queue.push([f.id, path + '/' + f.name, f.name]); continue; }
+        if (/\.(mp3|m4a|flac|wav|ogg|oga|opus|aac|wma)$/i.test(f.name)) out.push({ id: f.id, name: f.name, size: +f.size || 0, modified: f.modifiedTime || '', folder: path, parent: fid });
       }
     }
     return out;

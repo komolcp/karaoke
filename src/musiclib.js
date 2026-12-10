@@ -227,9 +227,10 @@ export class MusicLib {
       let folder = String(s.folder || '').split('/').filter(Boolean).pop() || '';
       if (/^(mp3|flac|wav|m4a|aac|ogg|audio|music|musics|songs?|karaoke|video|new folder.*|เพลง|เพลงฟัง|เพลงใหม่|ไฟล์เพลง|ทั่วไป|อื่น ?ๆ)$/i.test(folder)) folder = ''; // a plain storage folder is not an album
       folder = folder.replace(/^[\d.,]+\s*[KMk]?\s*views\s*·\s*[\d.,]+\s*[KMk]?\s*reactions\s*/i, '').replace(/\s*[-–|]\s*(let the music flow|official.*)$/i, '').trim();
+      let folderArtist = ''; { const fm = folder.match(/^(.+?)\s+-\s+(.+)$/); if (fm) { folderArtist = fm[1].trim(); folder = fm[2].trim(); } } // "Artist - Album"
       const numArtist = /^\d{1,3}$/.test(String(s.artist || '').trim());
       out.push({ src: 'drive', id: s.id, ext: s.ext, modified: s.modified, size: s.size, lib: s.srcName || '', key: 'd:' + s.id,
-        title: g.title || s.title, artist: g.artist || (numArtist ? '' : s.artist) || g.albumArtist || '', albumArtist: g.albumArtist || (!g.artist && folder ? 'รวมเพลง' : ''), album: g.album || folder, year: g.year || '', genre: g.genre || '',
+        title: g.title || s.title, artist: g.artist || (numArtist ? '' : s.artist) || g.albumArtist || '', albumArtist: g.albumArtist || folderArtist || (!g.artist && folder ? 'รวมเพลง' : ''), album: g.album || folder, year: g.year || '', genre: g.genre || '',
         track: g.track || (numArtist ? +s.artist : s.track || 0), disc: g.disc || 0, dur: g.dur || 0, kbps: g.kbps || 0, pic: g.pic || '', tagged: !!g.scanned, added: Date.parse(s.modified) || 0 });
     }
     for (const y of this.yt) out.push({ src: 'yt', v: y.v, key: 'y:' + y.v, title: y.title, artist: y.artist || y.channel || '', album: y.album || 'YouTube', year: (y.published || '').slice(0, 4), genre: y.genre || '', dur: y.dur || 0, cover: y.thumb || `https://i.ytimg.com/vi/${y.v}/mqdefault.jpg`, added: Date.parse(y.added) || 0, track: y.pos || 0 });

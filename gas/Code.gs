@@ -8,7 +8,7 @@ const PIN = '1234';            // รหัสผ่านที่ต้อง�
 const MUSIC_FOLDER = 'Karaoke'; // ชื่อโฟลเดอร์เพลงใน My Drive หรือ ID ของโฟลเดอร์ · หลายโฟลเดอร์คั่นด้วยจุลภาค เช่น 'Karaoke, เพลงที่แชร์มา' (ใช้โฟลเดอร์ที่คนอื่นแชร์ให้ได้)
 
 /* ============================================================ */
-const VERSION = '2.5';
+const VERSION = '2.6';
 const SHEET_NAME = 'Songs';
 const HEAD = ['id', 'file', 'folder', 'ext', 'kind', 'size', 'modified', 'code', 'title', 'artist', 'key', 'lyrId', 'curId', 'lrcId', 'status', 'parentId'];
 const FOLDER_SHEET = '_Folders';
@@ -77,6 +77,8 @@ function doPost(e) {
       else if (b.a === 'musicAdd') out = musicAdd_(b.urls || [], String(b.album || ''));
       else if (b.a === 'musicSync') out = musicSync_(b.items || []);
       else if (b.a === 'musicRemove') out = musicRemove_(b.vs || []);
+      else if (b.a === 'musicRename') out = musicRename_(b.items || []);
+      else if (b.a === 'musicChapters') out = musicChapters_(String(b.q || ''));
       else if (b.a === 'chordSet') out = setChords_(String(b.id || ''), String(b.chords || ''), String(b.title || ''), String(b.by || ''));
       else throw new Error('ไม่รู้จักคำสั่ง ' + b.a);
     } finally { lock.releaseLock(); }
@@ -1356,4 +1358,80 @@ function musicRefresh_() {
   const n0 = rows.length; rows = rows.filter(function (r, i) { return !gone[i]; });
   if (rows.length) sh.getRange(2, 1, rows.length, MY_HEAD.length).setValues(rows);
   if (n0 > rows.length) sh.getRange(2 + rows.length, 1, n0 - rows.length, MY_HEAD.length).clearContent();
+}
+
+
+/* ---------------- tidy the MP3 folder: rename album folders and song files (proposed and reviewed in the web app) ---------------- */
+function musicRename_(items) {
+  const roots = musicFolders_().map(function (r) { return r.id; }), inside = {};
+  roots.forEach(function (r) { inside[r] = true; });
+  /** only folders/files inside the music folder may be renamed */
+  const isInside = function (id) {
+    let cur = id; const chain = [];
+    for (let i = 0; i < 10; i++) {
+      const p = ((Drive.Files.get(cur, { fields: 'parents', supportsAllDrives: true }).parents) || [])[0];
+      if (!p) return false;
+      if (inside[p] === true) { chain.forEach(function (c) { inside[c] = true; }); return true; }
+      if (inside[p] === false) return false;
+      chain.push(p); cur = p;
+    }
+    return false;
+  };
+  const clean = function (n) { return String(n || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 200); };
+  const done = [];
+  let skipped = 0;
+  for (const it of [].concat(items).slice(0, 60)) {
+    const name = clean(it.name), id = String(it.id || '');
+    if (!name || !id || !isInside(id)) { skipped++; continue; }
+    try { Drive.Files.update({ name: name }, id, null, { supportsAllDrives: true }); done.push({ id: id, name: name, folder: !!it.folder }); }
+    catch (e) { skipped++; }
+  }
+  // keep the song list in step (a rename does not change a folder's file count / size, so the next scan skips it)
+  if (done.length) {
+    const sh = sheet_(), fsh = folderSheet_();
+    const n = Math.max(0, sh.getLastRow() - 1), rows = n ? sh.getRange(2, 1, n, HEAD.length).getValues() : [];
+    const folders = readAll_(fsh, F_HEAD.length);
+    let rowsChanged = false, foldersChanged = false;
+    for (const d of done) {
+      if (d.folder) {
+        const f = folders.find(function (x) { return x[0] === d.id; }); if (!f) continue;
+        const oldPath = String(f[2]), newPath = oldPath.replace(/[^/]*$/, d.name);
+        folders.forEach(function (x) { const p = String(x[2]); if (p === oldPath || p.indexOf(oldPath + '/') === 0) { x[2] = newPath + p.slice(oldPath.length); foldersChanged = true; } });
+        rows.forEach(function (r) { const p = String(r[C.folder]); if (p === oldPath || p.indexOf(oldPath + '/') === 0) { r[C.folder] = newPath + p.slice(oldPath.length); rowsChanged = true; } });
+      } else {
+        const r = rows.find(function (x) { return x[C.id] === d.id; }); if (!r) continue;
+        const parts = splitName_(d.name), m = parts[0].match(/^(.*?)\s+-\s+(.*)$/);
+        r[C.file] = d.name; r[C.artist] = m ? m[1].trim() : ''; r[C.title] = m ? m[2].trim() : parts[0];
+        rowsChanged = true;
+      }
+    }
+    if (rowsChanged && rows.length) sh.getRange(2, 1, rows.length, HEAD.length).setValues(rows);
+    if (foldersChanged && folders.length) fsh.getRange(2, 1, folders.length, F_HEAD.length).setValues(folders);
+    if (rowsChanged) bumpStamp_();
+  }
+  return { ok: true, renamed: done.length, skipped: skipped };
+}
+/** find the YouTube clip a folder was cut from and read its chapter list ("00:00 Song - Artist") */
+function musicChapters_(q) {
+  if (typeof YouTube === 'undefined') throw new Error('ต้องเปิดบริการ YouTube Data API v3 ใน Apps Script ก่อน');
+  q = String(q || '').trim().slice(0, 150); if (!q) return { chapters: [] };
+  const s = YouTube.Search.list('snippet', { q: q, type: 'video', maxResults: 3 }); ytQuota_(100);
+  const ids = (s.items || []).map(function (x) { return x.id && x.id.videoId; }).filter(String);
+  if (!ids.length) return { chapters: [] };
+  const vids = YouTube.Videos.list('snippet', { id: ids.join(',') }); ytQuota_(1);
+  for (const v of vids.items || []) {
+    const ch = musicParseChapters_(v.snippet.description || '');
+    if (ch.length >= 3) return { v: v.id, title: unesc_(v.snippet.title), chapters: ch };
+  }
+  return { chapters: [] };
+}
+function musicParseChapters_(desc) {
+  const out = [];
+  String(desc).split(/\r?\n/).forEach(function (line) {
+    const l = line.trim();
+    let m = l.match(/^(?:\d{1,3}[.)]\s*)?[\[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*[-–—:|.)]?\s*(.+)$/);
+    if (!m) { m = l.match(/^(?:\d{1,3}[.)]\s*)?(.+?)\s*[-–—|]?\s*[\[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?$/); if (m) m = [m[0], m[2], m[1]]; }
+    if (m && m[2] && !/^(intro|outro)$/i.test(m[2].trim())) out.push(m[2].replace(/^[\s\-–—|:.]+/, '').trim());
+  });
+  return out;
 }

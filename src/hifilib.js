@@ -34,7 +34,7 @@ export class LibView {
     const scan = ml.scanning && ml.todo ? `<span class="ml-scan">${I('loader')} อ่านข้อมูลเพลง ${ml.done}/${ml.todo}</span>` : '';
     const v = this.view.v, drill = !['home', 'songs', 'artists', 'albums', 'genres', 'years', 'favs'].includes(v);
     let h = `<div class="ml-top">${drill ? `<button class="ml-back" data-ml="back">${I('chevron-left')} กลับ</button>` : ''}<div class="ml-nav">${VIEWS.map(([k, t, ic]) => `<button data-ml="v:${k}" class="${k === v || (drill && this.stack.length && this.stack[0].v === k) ? 'on' : ''}">${I(ic)}${t}</button>`).join('')}</div>
-      <button class="ml-addmp3" data-ml="addmp3">${I('folder-plus')} เพิ่ม MP3</button><button class="ml-refresh" data-ml="refresh" title="อ่านโฟลเดอร์ MP3 ใน Google Drive ใหม่">${I('refresh-cw')} โหลดจาก Drive</button><button class="ml-addyt" data-ml="addyt">${I('youtube')} เพิ่มลิงก์ YouTube</button>${scan}</div>`;
+      <button class="ml-addmp3" data-ml="addmp3">${I('folder-plus')} เพิ่ม MP3</button><button class="ml-refresh" data-ml="organize" title="ตั้งชื่ออัลบั้มและชื่อเพลงในโฟลเดอร์ MP3 ให้เป็นระเบียบ">${I('wand-sparkles')} จัดระเบียบ</button><button class="ml-refresh" data-ml="refresh" title="อ่านโฟลเดอร์ MP3 ใน Google Drive ใหม่">${I('refresh-cw')} โหลดจาก Drive</button><button class="ml-addyt" data-ml="addyt">${I('youtube')} เพิ่มลิงก์ YouTube</button>${scan}</div>`;
     if (this.showAdd) h += `<div class="ml-form"><b>บันทึกคลิป / เพลย์ลิสต์ YouTube เข้าคลังเพลง</b><small>วางลิงก์ได้หลายบรรทัด (คลิปเดี่ยว หรือเพลย์ลิสต์ที่มี list=…) · เก็บแค่รายชื่อใน Google Sheet ไม่ดาวน์โหลดไฟล์ จึงไม่กินพื้นที่ Drive</small>
       <textarea rows="3" placeholder="https://www.youtube.com/watch?v=…&#10;https://www.youtube.com/playlist?list=…"></textarea>
       <div class="ml-frow"><input type="text" placeholder="ชื่ออัลบั้ม (เว้นว่าง = ใช้ชื่อเพลย์ลิสต์)"><button data-ml="addgo" class="primary">บันทึกเข้าคลัง</button><button data-ml="addyt">ปิด</button></div><p class="ml-msg"></p></div>`;
@@ -121,6 +121,7 @@ export class LibView {
     if (a === 'back') return this.back();
     if (a.startsWith('v:')) { this.stack = []; this.view = { v: a.slice(2) }; hf.$('.hf-search input').value = ''; return hf.renderList(); }
     if (a === 'addmp3') return hf.d.addMusic && hf.d.addMusic();
+    if (a === 'organize') return hf.d.organize && hf.d.organize();
     if (a === 'refresh') {
       b.disabled = true; b.classList.add('spin');
       try { const n = hf.d.syncMp3 ? await hf.d.syncMp3(true) : 0; hf.d.toast(n ? `พบเพลงใหม่ในโฟลเดอร์ MP3 ${n} เพลง` : 'อ่านโฟลเดอร์ MP3 ใน Drive แล้ว · ไม่มีเพลงใหม่', { ms: 2500 }); }

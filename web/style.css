@@ -1351,3 +1351,44 @@ body:has(#djModal:not([hidden])) .toast { pointer-events: none; opacity: .55; }
 .hifi.drop::after { content: 'วางไฟล์ MP3 / FLAC ที่นี่ เพื่อเพิ่มเข้าคลังเพลง'; position: fixed; inset: 14px; border: 3px dashed #e8c27a; border-radius: 18px; background: rgba(12,11,9,.82); color: #f3e6c8; display: grid; place-items: center; font-size: 22px; font-weight: 700; z-index: 10; pointer-events: none; }
 .ml-refresh { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px; font-size: 13px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); color: #d9d1bf; }
 .ml-refresh .ico { width: 15px; height: 15px; } .ml-refresh.spin .ico { animation: jobspin 1s linear infinite; }
+
+/* ===== v4.3 music folder organizer ===== */
+.org { position: fixed; inset: 0; z-index: 2800; background: rgba(6,6,8,.72); backdrop-filter: blur(6px); display: grid; place-items: center; padding: 14px; }
+.org[hidden] { display: none !important; }
+.org-box { width: min(1100px, 100%); max-height: calc(100dvh - 28px); display: flex; flex-direction: column; background: #1a1712; color: #ece6d8; border: 1px solid rgba(232,194,122,.25); border-radius: 16px; box-shadow: 0 30px 80px rgba(0,0,0,.7); overflow: hidden; }
+.org-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px 6px; }
+.org-head h2 { flex: 1; margin: 0; font-size: 19px; display: flex; gap: 8px; align-items: center; color: #f3e6c8; } .org-head .ico { width: 20px; height: 20px; }
+.org-x { width: 36px; height: 36px; border-radius: 50%; padding: 0; display: grid; place-items: center; }
+.org-hint { margin: 0 16px 10px; font-size: 13px; color: #a49a84; line-height: 1.55; } .org-hint b { color: #e8c27a; font-weight: 600; }
+.org-list { overflow-y: auto; padding: 0 16px 12px; display: grid; gap: 10px; }
+.org-wait { text-align: center; color: #a49a84; padding: 40px 0; } .org-wait .ico { animation: jobspin 1.2s linear infinite; width: 16px; height: 16px; }
+.org-al { border: 1px solid rgba(255,255,255,.1); border-radius: 12px; background: rgba(255,255,255,.03); padding: 10px 12px; }
+.org-al.off { opacity: .45; }
+.org-ah { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: start; }
+.org-chk input { width: 18px; height: 18px; margin-top: 3px; accent-color: #e8c27a; }
+.org-names { display: grid; gap: 5px; min-width: 0; }
+.org-old { color: #8d846f; font-size: 12px; text-decoration: line-through; text-decoration-color: rgba(255,120,120,.5); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.org-new { color: #9be39b; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.org-old .ico, .org-new .ico { width: 12px; height: 12px; vertical-align: -1px; }
+.org-note { color: #a49a84; font-size: 12px; }
+.org-row { display: grid; grid-template-columns: 1.4fr 1fr; gap: 8px; }
+.org-row label { display: grid; gap: 2px; font-size: 11px; color: #a49a84; }
+.org input:not([type=checkbox]) { background: #0f0d0a; color: #f3e6c8; border: 1px solid rgba(255,255,255,.14); border-radius: 8px; padding: 6px 8px; font-size: 14px; width: 100%; min-width: 0; }
+.org input:focus { outline: 2px solid rgba(232,194,122,.6); }
+.org-aact { display: grid; gap: 5px; justify-items: end; font-size: 12px; color: #a49a84; }
+.org-aact .warn { color: #ffcc66; font-weight: 600; }
+.org-aact button { font-size: 12px; padding: 5px 10px; border-radius: 999px; display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; } .org-aact .ico { width: 13px; height: 13px; }
+.org-songs { display: grid; gap: 4px; margin-top: 10px; padding-top: 8px; border-top: 1px dashed rgba(255,255,255,.1); }
+.org-s { display: grid; grid-template-columns: 56px 1.4fr 1fr; gap: 6px; align-items: center; }
+.org-s .org-old, .org-s .org-new { grid-column: 2 / -1; margin-top: -2px; }
+.org-s.gen .ti { border-color: #e0b040; background: rgba(224,176,64,.12); }
+.org-foot { display: flex; gap: 12px; align-items: center; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid rgba(255,255,255,.08); flex-wrap: wrap; }
+.org-sum { color: #c9bfa8; font-size: 13px; margin-right: auto; }
+.org-foot .primary { background: linear-gradient(135deg, #e8c27a, #b8893a) !important; color: #1a1206 !important; border: 0; font-weight: 700; padding: 10px 18px; border-radius: 10px; display: inline-flex; gap: 6px; align-items: center; }
+.org-foot .primary.danger { background: linear-gradient(135deg, #ff8a5c, #d9480f) !important; color: #fff !important; }
+.org-foot .primary .ico { width: 16px; height: 16px; }
+.org-prog { flex: 1 1 100%; position: relative; height: 22px; border-radius: 6px; background: rgba(255,255,255,.06); overflow: hidden; }
+.org-prog i { position: absolute; inset: 0 auto 0 0; width: 0; background: linear-gradient(90deg, #b8893a, #e8c27a); transition: width .3s; }
+.org-prog span { position: relative; font-size: 12px; line-height: 22px; padding-left: 8px; color: #fff; }
+@media (max-width: 640px) { .org-ah { grid-template-columns: auto 1fr; } .org-aact { grid-column: 1 / -1; justify-items: start; grid-auto-flow: column; justify-content: start; align-items: center; } .org-row { grid-template-columns: 1fr; } .org-s { grid-template-columns: 48px 1fr; } .org-s .ar { grid-column: 2; } }
+.org-s.same .org-old { display: none; } .org-s.same .org-new { color: #8d846f; font-size: 0; } .org-s.same .org-new::before { content: '✓ ชื่อไฟล์ถูกรูปแบบแล้ว'; font-size: 12px; }

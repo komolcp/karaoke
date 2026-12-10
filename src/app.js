@@ -1,6 +1,7 @@
 import { DrumKit, PADS, KEYMAP } from './drums.js';
 import { buildKit } from './drumkit.js';
 import { HiFi } from './hifi.js';
+import { Organizer } from './organizer.js';
 import { HiFiDSP } from './hifidsp.js';
 import { Sampler, DjBus, VoiceFx, VOICE_FX, FX_PADS, CUSTOM_SLOTS } from './sampler.js';
 const kit = new DrumKit();
@@ -27,7 +28,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '4.2.2';
+const APP_VERSION = '4.3.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -199,6 +200,7 @@ async function loadLibrary(quiet) {
 }
 /* ---------- songs in the Drive "MP3" folder show up without waiting for a full rescan ---------- */
 let liveMp3 = LS.get('liveMp3', []);
+let organizer = null;
 async function syncMp3(force) {
   if (!be || !be.mp3Tree) return 0;
   if (!force && Date.now() - (syncMp3.t || 0) < 5 * 60 * 1000) return 0;
@@ -619,6 +621,11 @@ const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 function indexSong(s) {
   // "07 - Song.mp3" (songs cut from a long clip): the number is the track, not the artist
   if (s.kind === 'audio' && /^\d{1,3}$/.test(String(s.artist || '').trim())) { s.track = +s.artist; s.artist = ''; }
+  else if (s.kind === 'audio') { // "01. Artist - Title" / "01. Title" (the music library's own file-name format)
+    let m = String(s.artist || '').match(/^(\d{1,3})\.\s+(.+)$/);
+    if (m) { s.track = +m[1]; s.artist = m[2].trim(); }
+    else if (!s.artist && (m = String(s.title || '').match(/^(\d{1,3})\.\s+(.+)$/))) { s.track = +m[1]; s.title = m[2].trim(); }
+  }
   s._q = norm(`${s.code} ${s.title} ${s.artist} ${s.folder}`);
   const t = norm(s.title).replace(/\s+/g, ''), a = norm(s.artist).replace(/\s+/g, '');
   s._dk = s.kind !== 'yt' && t.length >= 2 && !/^(track|แทร็ก|เพลงที่)\d+$/.test(t) ? t + '|' + a : ''; // same title + artist = same song (another version)
@@ -2984,6 +2991,11 @@ function openHifi() {
       mainBe: () => be,
       addMusic: (files) => { openAdd(true); if (files && files.length) addPicked(files); },
       syncMp3: (force) => syncMp3(force),
+      organize: () => {
+        if (!organizer) organizer = new Organizer({ be: () => be, icon, toast, ml: hifi.ml, library: () => library,
+          refresh: async () => { await loadLibrary(true); await syncMp3(true); hifi.ml.scan(); if (hifi.isOpen()) hifi.renderList(); } });
+        organizer.open();
+      },
       beforePlay: () => { if (!isCopy() && engine.kind && !engine.paused) act('pause'); },
       setKaraokeDsp, getKaraokeDsp: () => settings.hifiKaraoke,
     });
