@@ -72,7 +72,7 @@ export class RetroFace {
         <div class="rt-eqs"><label class="pre"><input type="range" min="-12" max="12" step="0.5" data-pre><span>PREAMP</span></label><i class="rt-div"></i>
           ${EQ_LABELS.map((l, i) => `<label><input type="range" min="-12" max="12" step="0.5" data-rb="${i}"><span>${l}</span></label>`).join('')}</div>
         <div class="rt-dsp"><select class="rt-field">${FIELDS.map(([k, th, en]) => `<option value="${k}">${en} · ${th}</option>`).join('')}</select>
-          <button data-t="enhancer" class="rt-tog">ENHANCE</button><button data-t="loudness" class="rt-tog">LOUD</button><button data-t="bassExt" class="rt-tog">BASS</button><button data-t="vocalCut" class="rt-tog">V.CUT</button><button data-t="pure" class="rt-tog">PURE</button></div>
+          <button data-t="enhancer" class="rt-tog">ENHANCE</button><button data-t="loudness" class="rt-tog">LOUD</button><button data-t="bassExt" class="rt-tog">BASS</button><button data-t="vocalCut" class="rt-tog">V.CUT</button><button data-t="pure" class="rt-tog">PURE</button><button data-a="autolvl" class="rt-tog" title="ทุกเพลงดังเท่ากัน">AUTO LVL</button></div>
       </div>
     </div>
     <div class="rt-win rt-plw">

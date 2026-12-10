@@ -27,7 +27,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '4.1.0';
+const APP_VERSION = '4.2.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -589,9 +589,11 @@ async function quitApp() {
 /* ---------------- search + list ---------------- */
 const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 function indexSong(s) {
+  // "07 - Song.mp3" (songs cut from a long clip): the number is the track, not the artist
+  if (s.kind === 'audio' && /^\d{1,3}$/.test(String(s.artist || '').trim())) { s.track = +s.artist; s.artist = ''; }
   s._q = norm(`${s.code} ${s.title} ${s.artist} ${s.folder}`);
   const t = norm(s.title).replace(/\s+/g, ''), a = norm(s.artist).replace(/\s+/g, '');
-  s._dk = s.kind !== 'yt' && t.length >= 2 ? t + '|' + a : ''; // same title + artist = same song (another version)
+  s._dk = s.kind !== 'yt' && t.length >= 2 && !/^(track|แทร็ก|เพลงที่)\d+$/.test(t) ? t + '|' + a : ''; // same title + artist = same song (another version)
   return s;
 }
 /* which version stands for a group of same-name songs: EMK, then other MIDI, MP3, video; with a key; newest */
@@ -896,7 +898,7 @@ function exec(a, args = {}, from = null) {
 
 /* ---------------- queue ---------------- */
 const uid = () => Math.random().toString(36).slice(2, 10);
-const slim = (s) => ({ uid: s.uid || uid(), src: s.src || '', srcName: s.srcName || '', id: s.id, ext: s.ext, kind: s.kind, code: s.code, title: s.title, artist: s.artist, key: s.key, modified: s.modified, lyrId: s.lyrId, curId: s.curId, lrcId: s.lrcId, size: s.size, ytId: s.ytId, thumb: s.thumb, duration: s.kind === 'yt' ? s.duration : s.duration, views: s.views, published: s.published });
+const slim = (s) => ({ uid: s.uid || uid(), src: s.src || '', srcName: s.srcName || '', id: s.id, ext: s.ext, kind: s.kind, code: s.code, title: s.title, artist: s.artist, key: s.key, modified: s.modified, lyrId: s.lyrId, curId: s.curId, lrcId: s.lrcId, size: s.size, folder: s.folder, ytId: s.ytId, thumb: s.thumb, duration: s.kind === 'yt' ? s.duration : s.duration, views: s.views, published: s.published });
 function saveQueue() { if (!isCopy()) LS.set('queue', queue.map(slim)); }
 function addToQueue(s, playNow = false, from = null, next = false) {
   if (isCopy()) { act('add', { song: slim(s), now: !!playNow, next: !!next }); return; } // a Copy never keeps its own queue: send to the Master

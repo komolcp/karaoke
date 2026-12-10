@@ -8,7 +8,7 @@ const PIN = '1234';            // รหัสผ่านที่ต้อง�
 const MUSIC_FOLDER = 'Karaoke'; // ชื่อโฟลเดอร์เพลงใน My Drive หรือ ID ของโฟลเดอร์ · หลายโฟลเดอร์คั่นด้วยจุลภาค เช่น 'Karaoke, เพลงที่แชร์มา' (ใช้โฟลเดอร์ที่คนอื่นแชร์ให้ได้)
 
 /* ============================================================ */
-const VERSION = '2.3';
+const VERSION = '2.4';
 const SHEET_NAME = 'Songs';
 const HEAD = ['id', 'file', 'folder', 'ext', 'kind', 'size', 'modified', 'code', 'title', 'artist', 'key', 'lyrId', 'curId', 'lrcId', 'status', 'parentId'];
 const FOLDER_SHEET = '_Folders';
@@ -752,7 +752,7 @@ function scanStep_(budgetMs, restart, serverMeta) {
         auxCache[F[0]] = kids;
         visited++;
         // sub-folders: always queue them
-        for (const k of kids) if (k.folder) {
+        for (const k of kids) if (k.folder && !/^[_.]/.test(k.name)) { // "_กำลังดาวน์โหลด", ".tmp" … are not scanned
           const path = (F[2] ? F[2] + '/' : '') + k.name;
           if (fIdx[k.id] === undefined) { fIdx[k.id] = folders.length; folders.push([k.id, F[0], path, -1, -1, 0, gen]); }
           else { const g = folders[fIdx[k.id]]; g[1] = F[0]; g[2] = path; g[6] = gen; }
@@ -814,7 +814,7 @@ function scanStep_(budgetMs, restart, serverMeta) {
           r[C.code] = kind === 'midi' ? base : ''; r[C.title] = base; r[C.artist] = ''; r[C.key] = '';
           if (kind === 'sf') r[C.status] = 'ok';
           else if (kind !== 'midi') {
-            const m = base.match(/^(.*?)\s+-\s+(.*)$/);
+            const m = base.match(/^(.*?)\s+-\s+(.*)$/); // "07 - Song" gives artist "07": the web app reads that as the track number
             if (m) { r[C.artist] = m[1].trim(); r[C.title] = m[2].trim(); }
             r[C.status] = 'ok';
           } else r[C.status] = 'pending';

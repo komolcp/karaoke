@@ -210,7 +210,11 @@ export class MusicLib {
     this.stats = d.LS.get('hifiStats', {}); // key -> {t, a, p (synced plays), dp (new plays), l (last played ms), f (fav), fu (fav changed ms)}
     this.yt = d.LS.get('hifiYtLib', []); // [{v, title, artist, album, channel, dur, thumb, added}]
     this.covers = new Map();
+    this.levels = d.LS.get('hifiLevels', {}); // song id|size -> {lufs, peak}
   }
+  levelKey(it) { return it.id + '|' + (it.size || ''); }
+  levelOf(it) { return it && it.src === 'drive' ? this.levels[this.levelKey(it)] || null : null; }
+  setLevel(it, m) { this.levels[this.levelKey(it)] = m; this.d.LS.set('hifiLevels', this.levels); }
   async load() { try { this.tags = await allTags(); } catch { this.tags = new Map(); } }
   tagKey(s) { return s.id + '|' + (s.modified || '') + '|' + (s.size || 0); }
 
@@ -222,9 +226,11 @@ export class MusicLib {
       const g = this.tags.get(this.tagKey(s)) || {};
       let folder = String(s.folder || '').split('/').filter(Boolean).pop() || '';
       if (/^(mp3|flac|wav|m4a|aac|ogg|audio|music|musics|songs?|karaoke|video|new folder.*|เพลง|เพลงฟัง|เพลงใหม่|ไฟล์เพลง|ทั่วไป|อื่น ?ๆ)$/i.test(folder)) folder = ''; // a plain storage folder is not an album
+      folder = folder.replace(/^[\d.,]+\s*[KMk]?\s*views\s*·\s*[\d.,]+\s*[KMk]?\s*reactions\s*/i, '').replace(/\s*[-–|]\s*(let the music flow|official.*)$/i, '').trim();
+      const numArtist = /^\d{1,3}$/.test(String(s.artist || '').trim());
       out.push({ src: 'drive', id: s.id, ext: s.ext, modified: s.modified, size: s.size, lib: s.srcName || '', key: 'd:' + s.id,
-        title: g.title || s.title, artist: g.artist || s.artist || g.albumArtist || '', albumArtist: g.albumArtist || '', album: g.album || folder, year: g.year || '', genre: g.genre || '',
-        track: g.track || 0, disc: g.disc || 0, dur: g.dur || 0, kbps: g.kbps || 0, pic: g.pic || '', tagged: !!g.scanned, added: Date.parse(s.modified) || 0 });
+        title: g.title || s.title, artist: g.artist || (numArtist ? '' : s.artist) || g.albumArtist || '', albumArtist: g.albumArtist || (!g.artist && folder ? 'รวมเพลง' : ''), album: g.album || folder, year: g.year || '', genre: g.genre || '',
+        track: g.track || (numArtist ? +s.artist : s.track || 0), disc: g.disc || 0, dur: g.dur || 0, kbps: g.kbps || 0, pic: g.pic || '', tagged: !!g.scanned, added: Date.parse(s.modified) || 0 });
     }
     for (const y of this.yt) out.push({ src: 'yt', v: y.v, key: 'y:' + y.v, title: y.title, artist: y.artist || y.channel || '', album: y.album || 'YouTube', year: (y.published || '').slice(0, 4), genre: y.genre || '', dur: y.dur || 0, cover: y.thumb || `https://i.ytimg.com/vi/${y.v}/mqdefault.jpg`, added: Date.parse(y.added) || 0, track: y.pos || 0 });
     return out;
@@ -320,4 +326,45 @@ export class MusicLib {
     return r;
   }
   async removeYt(vs) { const be = this.d.mainBe(); const r = await be.post('musicRemove', { vs }); if (r.error) throw new Error(r.error); this.yt = this.yt.filter((y) => !vs.includes(y.v)); this.d.LS.set('hifiYtLib', this.yt); return r; }
+}
+
+/* ---------------- loudness (simplified EBU R128 / BS.1770: K-weighting, 400 ms blocks, absolute + relative gate) ----------------
+ * Songs cut from different YouTube clips come at very different levels; measuring each once lets the player even them out.
+ * MP3s are measured from three slices (MP3 frames decode on their own), other formats in full when small enough. */
+export const LEVEL_TARGET = -14; // LUFS, the level streaming services play at
+export async function measureLoudness(ctx, u8, ext) {
+  const parts = [];
+  const dec = (bytes) => new Promise((res, rej) => { const b = bytes.slice().buffer; const p = ctx.decodeAudioData(b, res, rej); if (p && p.then) p.then(res, rej); });
+  if (ext === 'mp3' && u8.length > 2.5e6) {
+    const n = 640 * 1024;
+    for (const f of [0.18, 0.48, 0.78]) { const a = Math.floor(u8.length * f); try { parts.push(await dec(u8.subarray(a, Math.min(u8.length, a + n)))); } catch { } }
+  }
+  if (!parts.length) { if (u8.length > 40e6) return null; parts.push(await dec(u8)); }
+  let blocks = [], peak = 0;
+  for (const buf of parts) {
+    const sr = buf.sampleRate, oc = new OfflineAudioContext(buf.numberOfChannels, buf.length, sr);
+    const src = oc.createBufferSource(); src.buffer = buf;
+    const sh = oc.createBiquadFilter(); sh.type = 'highshelf'; sh.frequency.value = 1681; sh.gain.value = 4;
+    const hp = oc.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 38; hp.Q.value = 0.5;
+    src.connect(sh); sh.connect(hp); hp.connect(oc.destination); src.start();
+    const k = await oc.startRendering();
+    const step = Math.round(sr * 0.1), win = step * 4, chs = [];
+    for (let c = 0; c < Math.min(2, k.numberOfChannels); c++) chs.push(k.getChannelData(c));
+    for (let c = 0; c < Math.min(2, buf.numberOfChannels); c++) { const d = buf.getChannelData(c); for (let i = 0; i < d.length; i += 7) { const v = Math.abs(d[i]); if (v > peak) peak = v; } }
+    const sq = chs.map((d) => { const s = new Float64Array(d.length + 1); for (let i = 0; i < d.length; i++) s[i + 1] = s[i] + d[i] * d[i]; return s; });
+    for (let a = 0; a + win <= k.length; a += step) { let z = 0; for (const s of sq) z += (s[a + win] - s[a]) / win; blocks.push(z); }
+  }
+  const L = (z) => -0.691 + 10 * Math.log10(z);
+  blocks = blocks.filter((z) => z > 0 && L(z) > -70);
+  if (!blocks.length) return null;
+  const rel = L(blocks.reduce((s, z) => s + z, 0) / blocks.length) - 10;
+  const g = blocks.filter((z) => L(z) > rel);
+  return { lufs: +L(g.reduce((s, z) => s + z, 0) / g.length).toFixed(1), peak: +peak.toFixed(3) };
+}
+/** dB to apply so the song plays at the target level; boosts stay small enough not to slam the limiter */
+export function levelDb(m) {
+  if (!m) return 0;
+  let db = LEVEL_TARGET - m.lufs;
+  if (db > 0 && m.peak > 0) db = Math.min(db, 20 * Math.log10(1.2 / m.peak) + 3);
+  return Math.max(-12, Math.min(8, db));
 }

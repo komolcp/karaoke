@@ -3,7 +3,7 @@
 import { HiFiDSP, EQ_PRESETS, EQ_LABELS, FIELDS, DEFAULT_STATE } from './hifidsp.js';
 import { loadApi } from './youtube.js';
 import { RetroFace, SKINS } from './hifiretro.js';
-import { MusicLib, coverFromBytes } from './musiclib.js';
+import { MusicLib, coverFromBytes, measureLoudness, levelDb } from './musiclib.js';
 import { LibView } from './hifilib.js';
 const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
@@ -19,7 +19,7 @@ export class HiFi {
   constructor(deps) {
     this.d = deps; this.LS = deps.LS;
     this.st = { ...DEFAULT_STATE, ...this.LS.get('hifiDsp', {}) };
-    this.opt = { crossfade: 4, shuffle: false, repeat: 'all', theme: 'champagne', skin: 'amp', balance: 0, preamp: 0, bg: IOS, ...this.LS.get('hifiOpt', {}) };
+    this.opt = { crossfade: 4, shuffle: false, repeat: 'all', theme: 'champagne', skin: 'amp', balance: 0, preamp: 0, bg: IOS, autoLevel: true, ...this.LS.get('hifiOpt', {}) };
     this.queue = this.LS.get('hifiQueue', []); this.idx = Math.min(this.LS.get('hifiIdx', 0), Math.max(0, this.queue.length - 1));
     this.favRadio = this.LS.get('hifiRadioFav', []);
     this.playing = false; this.cur = null; this.tab = 'lib'; this.urls = []; this.vu = [0, 0]; this.peak = [0, 0];
@@ -114,9 +114,34 @@ export class HiFi {
     const cov = coverFromBytes(u8.subarray(0, Math.min(u8.length, 2 * 1024 * 1024)));
     item.cover = cov ? URL.createObjectURL(cov) : '';
     item.size = u8.length;
+    if (this.opt.autoLevel !== false && !this.ml.levelOf(item)) this.measureSoon(item, u8);
     const url = URL.createObjectURL(new Blob([u8], { type: MIME[item.ext] || 'audio/mpeg' }));
     this.urls.push(url); if (this.urls.length > 6) URL.revokeObjectURL(this.urls.shift());
     return url;
+  }
+  /** gain that brings this song to the common level (1 when not measured yet or Auto Level is off) */
+  lvlGain(item) { const m = this.opt.autoLevel !== false && this.ml.levelOf(item); return m ? Math.pow(10, levelDb(m) / 20) : 1; }
+  measureSoon(item, u8) {
+    (this.measureQ || (this.measureQ = [])).push([item, u8]);
+    if (this.measuring) return; this.measuring = true;
+    const run = async () => {
+      const job = this.measureQ.shift(); if (!job) { this.measuring = false; return; }
+      const [it, bytes] = job;
+      try {
+        if (!this.ml.levelOf(it)) {
+          const m = await measureLoudness(this.ctx, bytes, it.ext);
+          if (m) { this.ml.setLevel(it, m); this.applyLevel(); }
+        }
+      } catch { /* undecodable: leave the level as it is */ }
+      setTimeout(run, 400);
+    };
+    setTimeout(run, 2500); // let the song start first
+  }
+  applyLevel() {
+    const d = this.active; if (!d || !d.item || d.fading) return;
+    if (d.plain) { d.a.volume = Math.min(1, this.st.vol * Math.min(1, this.lvlGain(d.item))); }
+    else d.g.gain.setTargetAtTime(this.lvlGain(d.item), this.ctx.currentTime, 0.6);
+    this.renderChips();
   }
   async playIdx(i) {
     const item = this.queue[i]; if (!item) return;
@@ -134,14 +159,14 @@ export class HiFi {
         if (token !== this.token) return;
         if (this.bgMode()) {
           const d = this.plain; if (this.active && this.active !== d) this.fadeAllOut();
-          d.item = item; d.a.src = url; d.a.volume = Math.min(1, this.st.vol); await d.a.play(); this.active = d;
+          d.item = item; d.a.src = url; d.a.volume = Math.min(1, this.st.vol * Math.min(1, this.lvlGain(item))); await d.a.play(); this.active = d;
         } else {
         const old = this.active && !this.active.plain ? this.active : null, deck = old === this.decks[0] ? this.decks[1] : this.decks[0];
         if (this.plain && this.plain.a.src) { this.plain.a.pause(); }
         deck.item = item; deck.a.src = url; deck.a.currentTime = 0; deck.fading = false;
         await deck.a.play();
         const t = this.ctx.currentTime, xf = old && old.item && this.playing && old.fading ? Math.max(0.3, this.opt.crossfade) : 0.06;
-        deck.g.gain.cancelScheduledValues(t); deck.g.gain.setValueAtTime(0.0001, t); deck.g.gain.linearRampToValueAtTime(1, t + xf);
+        deck.g.gain.cancelScheduledValues(t); deck.g.gain.setValueAtTime(0.0001, t); deck.g.gain.linearRampToValueAtTime(this.lvlGain(item), t + xf);
         if (old && old !== deck) { old.g.gain.cancelScheduledValues(t); old.g.gain.setValueAtTime(old.g.gain.value, t); old.g.gain.linearRampToValueAtTime(0, t + xf); setTimeout(() => { if (old !== this.active) old.a.pause(); }, xf * 1000 + 100); }
         this.active = deck;
         }
@@ -311,6 +336,7 @@ export class HiFi {
           <button data-t="loudness"><i class="led"></i><b>LOUDNESS</b><small>เบา ๆ เบสยังครบ</small></button>
           <button data-t="bassExt"><i class="led"></i><b>BASS EXT</b><small>เบสลึก</small></button>
           <button data-t="vocalCut"><i class="led"></i><b>VOCAL CUT</b><small>ตัดเสียงร้อง</small></button>
+          <button data-a="autolvl"><i class="led"></i><b>AUTO LEVEL</b><small>ทุกเพลงดังเท่ากัน</small></button>
           <button data-a="eq"><i class="led"></i><b>EQ</b><small>อีควอไลเซอร์ 10 แบนด์</small></button>
         </div></div>
         <div class="hf-eq" hidden>
@@ -382,6 +408,7 @@ export class HiFi {
     const a = b.dataset.a;
     if (a === 'favnow') { if (this.cur && this.cur.src !== 'radio') { const on = this.ml.toggleFav(this.trackOf(this.cur)); this.d.toast(on ? '♥ เก็บเป็นเพลงโปรดแล้ว' : 'เอาออกจากเพลงโปรดแล้ว', { ms: 1200 }); this.renderDisplay(); } return; }
     if (a === 'bg') return this.setBg(!this.opt.bg);
+    if (a === 'autolvl') { this.opt.autoLevel = this.opt.autoLevel === false; this.saveOpt(); this.renderDsp(); this.applyLevel(); if (this.opt.autoLevel && this.cur && this.cur.src === 'drive' && !this.ml.levelOf(this.cur) && this.cur.url == null) this.d.toast('จะวัดระดับเสียงแต่ละเพลงตอนเล่น แล้วปรับให้ดังเท่ากัน', { ms: 2200 }); return; }
     if (a === 'close') return this.close();
     if (a === 'play') return this.toggle();
     if (a === 'next') return this.next(false);
@@ -429,6 +456,7 @@ export class HiFi {
     const rp = this.$('[data-a="repeat"]'); rp.classList.toggle('on', this.opt.repeat !== 'off'); rp.innerHTML = this.d.icon(this.opt.repeat === 'one' ? 'repeat-1' : 'repeat');
     this.root.querySelectorAll('.hf-inputs button').forEach((b) => b.classList.toggle('on', this.cur ? (this.cur.src === 'drive' ? 'lib' : this.cur.src) === b.dataset.src : false));
     this.root.querySelectorAll('[data-a="bg"]').forEach((b) => b.classList.toggle('on', this.bgMode()));
+    this.root.querySelectorAll('[data-a="autolvl"]').forEach((b) => b.classList.toggle('on', this.opt.autoLevel !== false));
     this.root.querySelectorAll('.hf-tabs [data-htab]').forEach((b) => b.classList.toggle('on', b.dataset.htab === this.tab));
     // knob
     const n = s.vol; this.$('.hf-kcap').style.transform = `rotate(${-135 + 270 * n}deg)`; this.$('.hf-kval').textContent = Math.round(n * 100);
@@ -441,6 +469,8 @@ export class HiFi {
     if (s.pure) c.push('PURE DIRECT'); else {
       const f = FIELDS.find((x) => x[0] === s.field); if (f && s.field !== 'off') c.push(f[2]);
       if (s.preset && s.preset !== 'flat') c.push('EQ ' + EQ_PRESETS[s.preset][0]); else if (!s.preset && s.eq.some((g) => g)) c.push('EQ ปรับเอง');
+      const lv = this.opt.autoLevel !== false && this.cur && this.cur.src === 'drive' && this.ml.levelOf(this.cur);
+      if (lv) { const db = levelDb(lv); c.push(`AUTO LEVEL ${db >= 0 ? '+' : '−'}${Math.abs(db).toFixed(1)} dB`); }
       if (s.enhancer) c.push('ENHANCER'); if (s.loudness) c.push('LOUDNESS'); if (s.bassExt) c.push('BASS EXT'); if (s.vocalCut) c.push('VOCAL CUT');
     }
     const noDsp = this.cur && (this.cur.src === 'yt' || (this.cur.src === 'radio' && !this.radioCors)), bgOn = this.cur && this.cur.src === 'drive' && this.bgMode();
