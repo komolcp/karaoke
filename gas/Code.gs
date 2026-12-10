@@ -8,7 +8,7 @@ const PIN = '1234';            // รหัสผ่านที่ต้อง�
 const MUSIC_FOLDER = 'Karaoke'; // ชื่อโฟลเดอร์เพลงใน My Drive หรือ ID ของโฟลเดอร์ · หลายโฟลเดอร์คั่นด้วยจุลภาค เช่น 'Karaoke, เพลงที่แชร์มา' (ใช้โฟลเดอร์ที่คนอื่นแชร์ให้ได้)
 
 /* ============================================================ */
-const VERSION = '2.4';
+const VERSION = '2.5';
 const SHEET_NAME = 'Songs';
 const HEAD = ['id', 'file', 'folder', 'ext', 'kind', 'size', 'modified', 'code', 'title', 'artist', 'key', 'lyrId', 'curId', 'lrcId', 'status', 'parentId'];
 const FOLDER_SHEET = '_Folders';
@@ -32,6 +32,7 @@ function doGet(e) {
     const a = p.a || 'ping';
     if (a === 'ping') out = { ok: true, version: VERSION, name: SpreadsheetApp.getActiveSpreadsheet().getName(), stamp: getStamp_() };
     else if (a === 'token') out = { token: ScriptApp.getOAuthToken(), ttl: 3000 };
+    else if (a === 'roots') out = { roots: musicFolders_().map(function (r) { return { id: r.id, name: r.name }; }) };
     else if (a === 'list') out = listSongs_(p.since);
     else if (a === 'scan') out = scanStep_(20 * 1000, p.restart === '1', false);
     else if (a === 'pending') out = pendingMeta_(Number(p.limit) || 300, Number(p.offset) || 0);

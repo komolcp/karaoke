@@ -216,6 +216,50 @@ export class Backend {
   }
 
   /** fetch part of a Drive file (no cache) */
+  /** Drive files.list with this library's token (every page) */
+  async driveList(q, fields = 'nextPageToken,files(id,name,mimeType,size,modifiedTime,parents)') {
+    const out = []; let page = '';
+    do {
+      const u = new URL(this.driveBase || DRIVE());
+      u.searchParams.set('q', q); u.searchParams.set('fields', fields); u.searchParams.set('pageSize', '1000');
+      u.searchParams.set('supportsAllDrives', 'true'); u.searchParams.set('includeItemsFromAllDrives', 'true');
+      if (page) u.searchParams.set('pageToken', page);
+      let r = await fetch(u, { headers: { Authorization: 'Bearer ' + (await this.getToken()) } });
+      if (r.status === 401) r = await fetch(u, { headers: { Authorization: 'Bearer ' + (await this.getToken(true)) } });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json(); out.push(...(j.files || [])); page = j.nextPageToken || '';
+    } while (page);
+    return out;
+  }
+  /**
+   * Listening songs kept in the "MP3" folder of the music folder, read straight from Drive
+   * (so songs dropped there show up at once, before the next full "อัปเดตรายชื่อเพลง").
+   * Returns [{id, name, size, modified, folder}] or null when there is no MP3 folder.
+   */
+  async mp3Tree() {
+    const FOLDER = 'application/vnd.google-apps.folder';
+    let roots = null;
+    try { roots = (await this.call('roots')).roots.map((r) => r.id); } catch { /* Apps Script before 2.5 */ }
+    const cands = await this.driveList(`name = 'MP3' and mimeType = '${FOLDER}' and trashed = false`);
+    let top = null;
+    for (const c of cands) {
+      const pid = (c.parents || [])[0]; if (!pid) continue;
+      if (roots) { if (roots.includes(pid)) { top = c; break; } continue; }
+      const up = await this.driveList(`name = 'Karaoke' and mimeType = '${FOLDER}' and trashed = false`, 'files(id)');
+      if (up.some((x) => x.id === pid)) { top = c; break; }
+    }
+    if (!top) return null;
+    const out = [], queue = [[top.id, 'MP3']]; let n = 0;
+    while (queue.length && n++ < 300) {
+      const [fid, path] = queue.shift();
+      for (const f of await this.driveList(`'${fid}' in parents and trashed = false`)) {
+        if (f.mimeType === FOLDER) { if (!/^[_.]/.test(f.name)) queue.push([f.id, path + '/' + f.name]); continue; }
+        if (/\.(mp3|m4a|flac|wav|ogg|oga|opus|aac|wma)$/i.test(f.name)) out.push({ id: f.id, name: f.name, size: +f.size || 0, modified: f.modifiedTime || '', folder: path });
+      }
+    }
+    return out;
+  }
+
   async range(id, a, b) {
     const get = async (force) => fetch(`${this.driveBase || DRIVE()}/${id}?alt=media&supportsAllDrives=true`, { headers: { Authorization: 'Bearer ' + (await this.getToken(force)), Range: `bytes=${a}-${b}` } });
     let r = await get(false);

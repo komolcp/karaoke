@@ -27,7 +27,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '4.2.1';
+const APP_VERSION = '4.2.2';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -183,17 +183,45 @@ async function loadLibrary(quiet) {
       } catch (e) { toast(`โหลดคลัง "${b.name}" ไม่ได้: ${e.message}`, { err: true, ms: 7000 }); }
     }
     { const seen = new Set(); all = all.filter((x) => (seen.has(x.id) ? false : (seen.add(x.id), true))); } // the same Drive file listed twice
+    { const have = new Set(all.map((x) => x.id)); all = all.concat(liveMp3.filter((x) => !have.has(x.id)).map((x) => ({ ...x }))); } // MP3 folder read straight from Drive
     library = sortLibrary(all.map(indexSong));
     renderLibSel();
     loadFavs(); loadYtIndex();
     if (!quiet) $('scanStatus').innerHTML = '';
     if (lib.offline) { $('scanStatus').innerHTML = '<span class="offline">ออฟไลน์ – ใช้รายชื่อเพลงที่เก็บไว้</span>'; }
     if (!library.length && lib.stamp === '0') rescan(); // first time: scan automatically
+    syncMp3();
   } catch (e) {
     $('scanStatus').textContent = '';
     toast('โหลดรายชื่อเพลงไม่ได้: ' + e.message, { err: true, ms: 7000 });
   }
   applyFilter();
+}
+/* ---------- songs in the Drive "MP3" folder show up without waiting for a full rescan ---------- */
+let liveMp3 = LS.get('liveMp3', []);
+async function syncMp3(force) {
+  if (!be || !be.mp3Tree) return 0;
+  if (!force && Date.now() - (syncMp3.t || 0) < 5 * 60 * 1000) return 0;
+  syncMp3.t = Date.now();
+  let tree;
+  try { tree = await be.mp3Tree(); } catch (e) { console.warn('MP3 folder', e); return 0; }
+  if (!tree) return 0;
+  const audioExt = (n) => n.split('.').pop().toLowerCase();
+  liveMp3 = tree.map((f) => {
+    const base = f.name.replace(/\.[^.]+$/, ''), m = base.match(/^(.*?)\s+-\s+(.*)$/);
+    return { id: f.id, ext: audioExt(f.name), kind: 'audio', code: '', title: m ? m[2].trim() : base, artist: m ? m[1].trim() : '', key: '', size: f.size, modified: f.modified, folder: f.folder, live: 1 };
+  });
+  LS.set('liveMp3', liveMp3);
+  const have = new Set(library.map((x) => x.id)), add = liveMp3.filter((x) => !have.has(x.id));
+  const gone = new Set(liveMp3.map((x) => x.id));
+  const before = library.length;
+  library = library.filter((x) => !x.live || gone.has(x.id));
+  if (add.length || library.length !== before) {
+    library = sortLibrary(library.concat(add.map((x) => indexSong({ ...x }))));
+    applyFilter();
+    if (hifi) { hifi.ml.scan(); if (hifi.isOpen()) hifi.renderList(); }
+  }
+  return add.length;
 }
 async function rescan() {
   if (!be) return;
@@ -2955,6 +2983,7 @@ function openHifi() {
       onActive: (on) => { hifiActive = on; keepAwake(on && !!hifi && !!hifi.cur && hifi.cur.src === 'yt'); hifiChip(); },
       mainBe: () => be,
       addMusic: (files) => { openAdd(true); if (files && files.length) addPicked(files); },
+      syncMp3: (force) => syncMp3(force),
       beforePlay: () => { if (!isCopy() && engine.kind && !engine.paused) act('pause'); },
       setKaraokeDsp, getKaraokeDsp: () => settings.hifiKaraoke,
     });
@@ -2964,5 +2993,5 @@ function openHifi() {
     hifi.renderDisplay = () => { origRender(); hifiChip(); };
   }
   closeModals();
-  hifi.open(); hifiChip();
+  hifi.open(); hifiChip(); syncMp3();
 }
