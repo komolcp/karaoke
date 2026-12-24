@@ -7,7 +7,7 @@ fs.mkdirSync('web/fonts', { recursive: true });
 fs.copyFileSync(nm('spessasynth_lib/dist/spessasynth_processor.min.js'), 'web/vendor/spessasynth_processor.min.js');
 fs.copyFileSync(nm('node-unrar-js/dist/js/unrar.wasm'), 'web/vendor/unrar.wasm');
 fs.copyFileSync(nm('@soundtouchjs/audio-worklet/.dist/soundtouch-processor.js'), 'web/vendor/soundtouch-processor.js');
-for (const f of fs.readdirSync('../karaoke/ui/fonts')) fs.copyFileSync(path.join('../karaoke/ui/fonts', f), path.join('web/fonts', f));
+if (fs.existsSync('../karaoke/ui/fonts')) for (const f of fs.readdirSync('../karaoke/ui/fonts')) fs.copyFileSync(path.join('../karaoke/ui/fonts', f), path.join('web/fonts', f));
 const sf = '/home/claude/mrbumpy409/generaluser-gs/GeneralUser-GS.sf2';
 if (!fs.existsSync('web/GeneralUser-GS.sf2')) fs.copyFileSync(sf, 'web/GeneralUser-GS.sf2');
 await build({ entryPoints: ['src/app.js'], bundle: true, format: 'iife', target: ['chrome87', 'safari15'], outfile: 'web/app.js', minify: true, legalComments: 'none', logLevel: 'info' });

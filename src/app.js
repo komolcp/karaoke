@@ -28,7 +28,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '4.3.0';
+const APP_VERSION = '4.3.1';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -1628,6 +1628,39 @@ async function fetchSoundfont() {
   return buf.buffer;
 }
 
+/* ---------------- MIDI self test: plays a short chord through this device's synth and listens to the output ---------------- */
+async function midiSelfTest() {
+  const out = $('midiTestOut'); out.hidden = false;
+  const L = [], ok = (b) => (b ? '✅' : '❌');
+  out.textContent = 'กำลังตรวจ…';
+  try { await engine.resume(); } catch { }
+  const ctx = engine.ctx;
+  L.push(`เวอร์ชันโปรแกรม ${APP_VERSION} · ${/Android/i.test(navigator.userAgent) ? 'Android' : /iPad|iPhone|Mac/i.test(navigator.userAgent) ? 'Apple' : 'คอมพิวเตอร์'} · ${(navigator.userAgent.match(/(Chrome|Firefox|Version)\/[\d.]+/) || [''])[0]}`);
+  L.push(`${ok(ctx && ctx.state === 'running')} ระบบเสียง: ${ctx ? ctx.state + ' · ' + ctx.sampleRate + ' Hz' : 'ยังไม่พร้อม (' + (engineError || '-') + ')'}`);
+  L.push(`${ok(engine.midiReady)} ตัวสังเคราะห์เสียง MIDI: ${engine.midiReady ? 'พร้อม' : 'โหลดไม่ได้ – ' + (engine.midiError || '')}`);
+  L.push(`${ok(engine.sfReady)} ชุดเสียง: ${engine.sfReady ? sfLabel(sfLoaded || 'default') : 'ยังไม่ได้โหลด'}${sfSel !== (sfLoaded || 'default') ? ' (ที่เลือกไว้: ' + sfLabel(sfSel) + ')' : ''}`);
+  L.push(`${ok(!isCopy())} บทบาทเครื่อง: ${isCopy() ? 'Copy – เสียงดนตรีออกที่เครื่อง Master เท่านั้น ถ้าต้องการให้เสียงออกเครื่องนี้ ให้ออกจากห้องหรือขอเป็น Master' : 'Master / ใช้เครื่องเดียว'}`);
+  L.push(`${ok(settings.musicVol > 0.05)} ระดับเสียงดนตรี: ${Math.round(settings.musicVol * 100)}%`);
+  const muted = engine.mix ? engine.mix.mute.filter(Boolean).length : 0;
+  L.push(`${ok(muted < 16)} ช่องเสียงที่ปิดอยู่ (มิกเซอร์): ${muted}/16`);
+  let peak = 0;
+  if (engine.sfReady && ctx) {
+    const syn = engine.decks[0].synth, an = ctx.createAnalyser(); an.fftSize = 2048; engine.musicGain.connect(an);
+    const busy = engine.kind === 'midi' && engine.d && engine.d.seq && !engine.d.seq.paused;
+    const d = new Float32Array(2048);
+    try {
+      if (!busy) { syn.programChange(0, 0); syn.noteOn(0, 60, 110); syn.noteOn(0, 64, 110); syn.noteOn(0, 67, 110); }
+      for (let i = 0; i < 12; i++) { await new Promise((r) => setTimeout(r, 80)); an.getFloatTimeDomainData(d); for (const v of d) peak = Math.max(peak, Math.abs(v)); }
+    } finally { if (!busy) { try { syn.noteOff(0, 60); syn.noteOff(0, 64); syn.noteOff(0, 67); } catch { } } try { engine.musicGain.disconnect(an); } catch { } }
+    L.push(`${ok(peak > 0.005)} ทดลองเล่นคอร์ด C: ${peak > 0.005 ? 'มีสัญญาณเสียงออก (ระดับ ' + peak.toFixed(2) + ')' : 'ไม่มีสัญญาณเสียงออกจากตัวสังเคราะห์'}${busy ? ' (วัดจากเพลงที่กำลังเล่น)' : ''}`);
+  }
+  const bad = L.filter((l) => l.startsWith('❌')).length;
+  L.push('');
+  L.push(bad ? 'พบปัญหา: ลองกด “รีเซ็ตเสียง MIDI” แล้วตรวจอีกครั้ง ถ้ายังไม่หาย ถ่ายภาพหน้านี้ส่งให้ผู้ดูแล' : peak > 0.005 ? 'ฝั่งโปรแกรมปกติ ถ้ายังไม่ได้ยิน: ตรวจเสียงมือถือ (ปุ่มเพิ่มเสียง โหมดเงียบ บลูทูธที่ต่ออยู่)' : 'ตรวจครบแล้ว');
+  out.textContent = L.join('\n');
+  return { peak, bad };
+}
+
 /* ---------------- iOS media unlock ---------------- */
 const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 let unlocked = false;
@@ -1880,7 +1913,8 @@ async function selectSoundfont(sel, { remote = false } = {}) {
       const f = driveSoundfonts().find((x) => 'drive:' + x.id === sel);
       if (!f) throw new Error('ไม่พบไฟล์ SoundFont นี้ใน Drive (ลองกดอัปเดตรายชื่อเพลง)');
       if (coarse && f.size > 150 * 1048576) {
-        const ok = remote ? true : await ask('ไฟล์ชุดเสียงใหญ่มาก', `${f.name} ขนาด ${fmtMB(f.size)} อาจทำให้ iPad / มือถือค้างหรือปิดตัวเอง ต้องการลองโหลดไหม?`, { ok: 'ลองโหลด' });
+        if (remote) throw new Error(`${f.name} ใหญ่เกินไปสำหรับเครื่องนี้ (${fmtMB(f.size)})`);
+        const ok = await ask('ไฟล์ชุดเสียงใหญ่มาก', `${f.name} ขนาด ${fmtMB(f.size)} อาจทำให้ iPad / มือถือค้างหรือปิดตัวเอง ต้องการลองโหลดไหม?`, { ok: 'ลองโหลด' });
         if (!ok) { renderSfSelect(); return; }
       }
       if (!be) throw new Error('ยังไม่ได้เชื่อมต่อคลังเพลง');
@@ -1893,7 +1927,7 @@ async function selectSoundfont(sel, { remote = false } = {}) {
     if (sfLoaded !== 'default' || remote) toast('เปลี่ยนชุดเสียงแล้ว: ' + sfLabel(sel));
   } catch (e) {
     toast('ใช้ชุดเสียงนี้ไม่ได้: ' + e.message + ' – ใช้เสียงมาตรฐานแทน', { err: true, ms: 8000 });
-    if (sfLoaded !== 'default') { try { await engine.loadSoundfont(await fetchSoundfont()); sfLoaded = 'default'; } catch { } }
+    try { await engine.loadSoundfont(await fetchSoundfont()); sfLoaded = 'default'; } catch { }
     sfSel = sfLoaded || 'default'; LS.set('sfSel', sfSel);
   } finally {
     loadingMsg = prev && !/ชุดเสียง|เสียงดนตรี/.test(prev) ? prev : null;
@@ -2325,6 +2359,19 @@ function wire() {
     renderSfSelect();
   };
   $('selSf').onchange = (e) => selectSoundfont(e.target.value);
+  $('btnMidiTest').onclick = () => midiSelfTest();
+  $('btnMidiFix').onclick = async () => {
+    const out = $('midiTestOut'); out.hidden = false; out.textContent = 'กำลังรีเซ็ต: โหลดชุดเสียงมาตรฐานใหม่ ตั้งเสียงดนตรี 80% และเปิดทุกช่องเสียง…';
+    try {
+      engine.resume();
+      sfSel = 'default'; LS.set('sfSel', 'default');
+      await engine.loadSoundfont(await fetchSoundfont()); sfLoaded = 'default';
+      if (settings.musicVol < 0.05) { save('musicVol', 0.8); $('musicVol').value = 80; engine.setMusicVol(0.8); }
+      engine.resetMix && engine.resetMix();
+      renderSfSelect();
+      await midiSelfTest();
+    } catch (e) { out.textContent = 'รีเซ็ตไม่สำเร็จ: ' + e.message; }
+  };
   $('selTheme').onchange = (e) => { save('theme', e.target.value); stage.setTheme(settings.theme); };
   $('selMic').onchange = async (e) => { save('micDevice', e.target.value); if (micOn) toggleMic(true); };
   $('chkAutoNext').onchange = (e) => save('autoNext', e.target.checked);

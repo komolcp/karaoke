@@ -1392,3 +1392,5 @@ body:has(#djModal:not([hidden])) .toast { pointer-events: none; opacity: .55; }
 .org-prog span { position: relative; font-size: 12px; line-height: 22px; padding-left: 8px; color: #fff; }
 @media (max-width: 640px) { .org-ah { grid-template-columns: auto 1fr; } .org-aact { grid-column: 1 / -1; justify-items: start; grid-auto-flow: column; justify-content: start; align-items: center; } .org-row { grid-template-columns: 1fr; } .org-s { grid-template-columns: 48px 1fr; } .org-s .ar { grid-column: 2; } }
 .org-s.same .org-old { display: none; } .org-s.same .org-new { color: #8d846f; font-size: 0; } .org-s.same .org-new::before { content: '✓ ชื่อไฟล์ถูกรูปแบบแล้ว'; font-size: 12px; }
+.miditest { white-space: pre-wrap; font: 13px/1.6 system-ui, sans-serif; background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.12); border-radius: 10px; padding: 10px 12px; margin: 6px 0 0; }
+.miditest[hidden] { display: none; }

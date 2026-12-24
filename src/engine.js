@@ -30,16 +30,25 @@ class Deck {
     media.preservesPitch = false;
     media.addEventListener('ended', () => { if (this.kind && this.kind !== 'midi') engine._ended(this); });
   }
-  async ensureSynth(buf) {
-    if (this.synth) return;
-    if (!this.e.midiReady) throw new Error('เครื่องนี้เล่นเพลง MIDI ไม่ได้ (' + (this.e.midiError || 'ไม่รองรับ') + ')');
-    this.synth = new WorkletSynthesizer(this.e.ctx);
-    this.synth.connect(this.gain);
-    await this.synth.soundBankManager.addSoundBank(buf, 'main');
-    await this.synth.isReady;
-    this.seq = new Sequencer(this.synth, { skipToFirstNoteOn: false });
-    this.seq.loopCount = 0;
-    this.seq.eventHandler.addEvent('songEnded', 'k-end-' + this.name, () => { if (this.kind === 'midi') this.e._ended(this); });
+  /** the synth is usable only once its sequencer exists: a song started while the soundfont is still loading
+   *  (slow phones take many seconds) must wait for it instead of failing silently */
+  get ready() { return !!(this.synth && this.seq); }
+  ensureSynth(buf) {
+    if (this.ready) return Promise.resolve();
+    if (this.synthP) return this.synthP;
+    if (!this.e.midiReady) return Promise.reject(new Error('เครื่องนี้เล่นเพลง MIDI ไม่ได้ (' + (this.e.midiError || 'ไม่รองรับ') + ')'));
+    this.synthP = (async () => {
+      const synth = new WorkletSynthesizer(this.e.ctx);
+      synth.connect(this.gain);
+      await synth.soundBankManager.addSoundBank(buf, 'main');
+      await synth.isReady;
+      const seq = new Sequencer(synth, { skipToFirstNoteOn: false });
+      seq.loopCount = 0;
+      seq.eventHandler.addEvent('songEnded', 'k-end-' + this.name, () => { if (this.kind === 'midi') this.e._ended(this); });
+      this.synth = synth; this.seq = seq;
+    })();
+    this.synthP.catch(() => { }).finally(() => { this.synthP = null; });
+    return this.synthP;
   }
   stop() {
     if (this.kind === 'yt' && this.yt) { try { this.yt.stopVideo(); } catch { } try { this.yt.setVolume(100); } catch { } this.e.onYtHide && this.e.onYtHide(); }
@@ -123,12 +132,13 @@ export class Engine {
 
     if (soundfontBuf) await this.loadSoundfont(soundfontBuf);
   }
-  get sfReady() { return !!(this.decks && this.decks[0].synth); }
+  get sfReady() { return !!(this.decks && this.decks[0].ready); }
 
   async loadSoundfont(buf) {
     this.sfCopy = buf.byteLength <= SF_COPY_MAX ? buf.slice(0) : null;
     const A = this.decks[0];
-    if (!A.synth) await A.ensureSynth(buf);
+    if (!A.ready && A.synthP) await A.synthP.catch(() => { });
+    if (!A.ready) await A.ensureSynth(buf);
     else { await A.synth.soundBankManager.addSoundBank(buf, 'main'); await A.synth.isReady; }
     const B = this.decks[1];
     if (B.synth) {
@@ -137,7 +147,7 @@ export class Engine {
     }
   }
   /** can a MIDI song overlap another MIDI song (needs a 2nd synth)? */
-  get canOverlapMidi() { return !!(this.decks[1].synth || this.sfCopy); }
+  get canOverlapMidi() { return !!(this.decks[1].ready || this.sfCopy); }
 
   resume() { if (this.ctx && this.ctx.state !== 'running') return this.ctx.resume(); }
   get media() { return this.d ? this.d.media : this.mediaA; }
@@ -158,7 +168,8 @@ export class Engine {
 
   /* ---------- play on a deck ---------- */
   async _midiOn(deck, song, startAt = 0) {
-    if (!deck.synth) {
+    if (!deck.ready && deck.synthP) await deck.synthP;
+    if (!deck.ready) {
       if (!this.sfCopy) throw new Error(this.midiReady ? 'ชุดเสียง MIDI ยังโหลดไม่เสร็จ' : 'เครื่องนี้เล่นเพลง MIDI ไม่ได้ (' + (this.midiError || 'ไม่รองรับ') + ')');
       await deck.ensureSynth(this.sfCopy.slice(0));
     }
