@@ -75,9 +75,10 @@ export class Engine {
     this.fading = null;
   }
 
-  async init(soundfontBuf) {
+  async init(soundfontBuf, opts = {}) {
     // each step is allowed to fail on its own: audio files still play without MIDI, MIDI without key shift for audio
-    const ctx = this.ctx = new AudioContext({ latencyHint: 'interactive' });
+    // 'playback' = larger audio buffers: no dropouts on slower devices (a little more delay on the live mic)
+    const ctx = this.ctx = new AudioContext({ latencyHint: opts.latencyHint || 'interactive' });
     this.midiReady = false; this.stReady = false;
     try { await ctx.audioWorklet.addModule('./vendor/spessasynth_processor.min.js'); this.midiReady = true; }
     catch (e) { this.midiError = String((e && e.message) || e); console.error('midi worklet', e); }

@@ -28,7 +28,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '4.3.1';
+const APP_VERSION = '4.4.0';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -36,13 +36,16 @@ const KIND_LABEL = { midi: 'MIDI', audio: 'MP3', video: 'วิดีโอ', yt
 const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', flac: 'audio/flac', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska', mov: 'video/quicktime' };
 const WEB_UNPLAYABLE = ['avi', 'mpg', 'mpeg', 'dat', 'vob', 'wmv', 'flv', 'wma', '3gp', 'ts'];
 const coarse = matchMedia('(pointer: coarse)').matches;
+/** smooth mode (โหมดลื่น): bigger audio buffers and fewer screen frames so playback never stutters; on by default on phones/tablets */
+const smoothPref = (() => { try { return JSON.parse(localStorage.getItem('k.smooth')) || 'auto'; } catch { return 'auto'; } })();
+const smoothOn = smoothPref === 'on' || (smoothPref === 'auto' && coarse);
 
 const settings = {
   theme: LS.get('theme', 'blue'), autoNext: LS.get('autoNext', true), melodyOn: LS.get('melodyOn', true), melodyVol: 0.6,
   musicVol: LS.get('musicVol', 0.85), micVol: LS.get('micVol', 0.8), echo: LS.get('echo', 0.3), monitorMic: LS.get('monitorMic', false),
   micDevice: LS.get('micDevice', ''),
   guitarOn: LS.get('guitarOn', false), guitarCapo: LS.get('guitarCapo', 'auto'), guitarSimple: LS.get('guitarSimple', false), guitarDiagram: LS.get('guitarDiagram', true),
-  tuning: LS.get('tuning', 'std'), a4: LS.get('a4', 440), drumVol: LS.get('drumVol', 0.9), hifiKaraoke: LS.get('hifiKaraoke', false), djVol: LS.get('djVol', 0.8), djToMaster: LS.get('djToMaster', false), djLatch: LS.get('djLatch', false), drumView: LS.get('drumView', 'kit'), drumToMaster: LS.get('drumToMaster', false), groupDup: LS.get('groupDup', true), ytInAll: LS.get('ytInAll', true), wallpaper: LS.get('wallpaper', 'nebula'), wpShuffle: LS.get('wpShuffle', false), wpPool: LS.get('wpPool', 'all'), imgFx: LS.get('imgFx', 'auto'), wpDrive: LS.get('wpDrive', true), showTitle: LS.get('showTitle', true),
+  tuning: LS.get('tuning', 'std'), a4: LS.get('a4', 440), drumVol: LS.get('drumVol', 0.9), hifiKaraoke: LS.get('hifiKaraoke', false), djVol: LS.get('djVol', 0.8), djToMaster: LS.get('djToMaster', false), djLatch: LS.get('djLatch', false), drumView: LS.get('drumView', 'kit'), drumToMaster: LS.get('drumToMaster', false), groupDup: LS.get('groupDup', true), preload: LS.get('preload', true), ytInAll: LS.get('ytInAll', true), wallpaper: LS.get('wallpaper', 'nebula'), wpShuffle: LS.get('wpShuffle', false), wpPool: LS.get('wpPool', 'all'), imgFx: LS.get('imgFx', 'auto'), wpDrive: LS.get('wpDrive', true), showTitle: LS.get('showTitle', true),
 };
 const save = (k, v) => { settings[k] = v; LS.set(k, v); };
 
@@ -951,10 +954,10 @@ function renderQueue() {
   const ol = $('queue'); ol.innerHTML = '';
   queue.forEach((s, i) => {
     const li = document.createElement('li');
-    li.draggable = !coarse; li.dataset.i = i;
+    li.draggable = !coarse; li.dataset.i = i; li.dataset.sid = s.id || '';
     if (i === qSel) li.className = 'sel';
     if (s.kind === 'yt') li.classList.add('qyt');
-    li.innerHTML = (s.kind === 'yt' ? `<img class="qth" loading="lazy" alt="" src="${esc(s.thumb || ytThumb(s.ytId))}">` : '') + `<div class="qt"><b></b><small></small></div><span class="qbtns">${coarse ? '<button class="link qup" title="เลื่อนขึ้น">▲</button>' : ''}<button class="qx link" title="ลบออกจากคิว">✕</button></span>`;
+    li.innerHTML = (s.kind === 'yt' ? `<img class="qth" loading="lazy" alt="" src="${esc(s.thumb || ytThumb(s.ytId))}">` : '') + `<div class="qt"><b></b><small></small><span class="qst-box">${qBadge(s)}</span></div><span class="qbtns">${coarse ? '<button class="link qup" title="เลื่อนขึ้น">▲</button>' : ''}<button class="qx link" title="ลบออกจากคิว">✕</button></span>`;
     li.querySelector('b').textContent = s.title;
     li.querySelector('small').textContent = [s.artist, KIND_LABEL[s.kind], s.code].filter(Boolean).join(' • ');
     li.querySelector('.qx').onclick = (e) => { e.stopPropagation(); act('remove', { uid: s.uid }); };
@@ -971,17 +974,55 @@ function renderQueue() {
   stage.next = queue[0] ? `${queue[0].title}${queue[0].artist ? ' – ' + queue[0].artist : ''}` : null;
   saveQueue();
   if (room && !isCopy()) room.stateChanged();
+  if (!isCopy()) schedulePreload();
 }
-let prefetching = null;
-function prefetchNext() {
-  const s = queue[0];
-  if (!s || !be || prefetching === s.id || s.kind === 'yt') return;
-  let b; try { b = beOf(s); } catch { return; }
-  if (s.kind === 'video' && s.size > 150 * 1048576) return; // large videos: load on demand
-  prefetching = s.id;
-  const jobs = [b.file(s.id, s.modified)];
-  if (s.lyrId) jobs.push(b.file(s.lyrId, s.modified)); if (s.curId) jobs.push(b.file(s.curId, s.modified)); if (s.lrcId) jobs.push(b.file(s.lrcId, s.modified));
-  Promise.all(jobs).catch(() => { }).finally(() => { if (prefetching === s.id) prefetching = null; });
+/* ---------------- queue preloading: every song waiting in the queue is downloaded to this device in order,
+   so a song starts only from complete data and never stalls on the network ---------------- */
+const readyIds = new Set(), qLoad = new Map(); // song id -> 0..1 while downloading, 'big' | 'fail'
+const PRELOAD_MAX = coarse ? 25 : 60, PRELOAD_BIG = (coarse ? 150 : 600) * 1048576;
+let preloading = false, preloadT = 0, persistAsked = false;
+function prefetchNext() { schedulePreload(); }
+function schedulePreload() { clearTimeout(preloadT); preloadT = setTimeout(preloadQueue, 400); }
+async function songCached(s, b) { for (const id of [s.id, s.lyrId, s.curId, s.lrcId].filter(Boolean)) if (!(await b.isCached(id, s.modified))) return false; return true; }
+function qBadge(s) {
+  if (s.kind === 'yt') return '';
+  if (readyIds.has(s.id)) return '<i class="qst ok" title="โหลดครบแล้ว เล่นได้ทันที">✓ พร้อม</i>';
+  const v = qLoad.get(s.id);
+  if (v === 'big') return '<i class="qst" title="ไฟล์ใหญ่ จะโหลดตอนถึงคิว">โหลดตอนเล่น</i>';
+  if (v === 'fail') return '<i class="qst bad" title="โหลดล่วงหน้าไม่สำเร็จ จะลองใหม่ตอนเล่น">⚠ ยังโหลดไม่ได้</i>';
+  if (typeof v === 'number') return `<i class="qst ld" title="กำลังโหลดล่วงหน้า">⇣ ${Math.round(v * 100)}%</i>`;
+  return settings.preload === false ? '' : '<i class="qst" title="รอโหลดล่วงหน้า">รอโหลด</i>';
+}
+function markQ(s, v) {
+  if (v === undefined) qLoad.delete(s.id); else qLoad.set(s.id, v);
+  document.querySelectorAll(`#queue li[data-sid="${CSS.escape(s.id)}"] .qst-box`).forEach((el) => (el.innerHTML = qBadge(s)));
+}
+async function preloadQueue() {
+  if (preloading || !be || isCopy() || settings.preload === false) return;
+  preloading = true;
+  try {
+    if (!persistAsked) { persistAsked = true; try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch { } }
+    let est = null; try { est = await navigator.storage.estimate(); } catch { }
+    for (let i = 0; i < Math.min(queue.length, PRELOAD_MAX); i++) {
+      const s = queue[i];
+      if (!s || s.kind === 'yt' || WEB_UNPLAYABLE.includes(s.ext) || readyIds.has(s.id) || qLoad.has(s.id)) continue;
+      let b; try { b = beOf(s); } catch { continue; }
+      if (await songCached(s, b)) { readyIds.add(s.id); markQ(s); continue; }
+      if ((s.size || 0) > PRELOAD_BIG) { markQ(s, 'big'); continue; }
+      if (est && est.quota && est.usage + (s.size || 0) > est.quota * 0.85) break; // keep room on the device
+      markQ(s, 0);
+      let last = 0;
+      try {
+        await Promise.all([
+          b.file(s.id, s.modified, (g, t) => { const now = performance.now(); if (t && now - last > 250) { last = now; markQ(s, g / t); } }),
+          ...[s.lyrId, s.curId, s.lrcId].filter(Boolean).map((id) => b.file(id, s.modified).catch(() => null)),
+        ]);
+        readyIds.add(s.id); markQ(s);
+        if (est) est.usage += s.size || 0;
+      } catch { markQ(s, 'fail'); }
+    }
+  } finally { preloading = false; }
+  if (!isCopy() && queue.slice(0, PRELOAD_MAX).some((s) => s.kind !== 'yt' && !readyIds.has(s.id) && !qLoad.has(s.id) && !WEB_UNPLAYABLE.includes(s.ext))) schedulePreload();
 }
 
 /* ---------------- playback ---------------- */
@@ -1519,6 +1560,10 @@ function loop() {
     { const yt = !!(stage.song && stage.song.kind === 'yt'); if ($('btnLyr').hidden === yt) $('btnLyr').hidden = !yt; }
     { const yt = settings.showTitle && stage.song && stage.song.kind === 'yt'; const pill = $('ytPill'); if (pill.hidden === !!yt) pill.hidden = !yt; if (yt && pill.dataset.id !== stage.song.id) { pill.dataset.id = stage.song.id; pill.innerHTML = `<b>♪</b><span></span><em></em>`; pill.querySelector('span').textContent = stage.song.title || ''; pill.querySelector('em').textContent = stage.song.artist || ''; } }
     fitPreview();
+    // smooth mode: draw the stage at 30 fps while a song plays, leaving the phone's CPU to the sound
+    const nowF = performance.now(), capF = smoothOn && engine.kind && !engine.paused;
+    if (capF && nowF - (loop.lastDraw || 0) < 31) { const raf2 = tv && !tv.closed ? tv.requestAnimationFrame.bind(tv) : requestAnimationFrame; raf2(tick); return; }
+    loop.lastDraw = nowF;
     stage.draw(t, { showTitle: settings.showTitle, loading: loadingMsg, recording: engine.recording, idleHint: be ? (coarse ? 'แตะเพลงเพื่อเข้าคิว' : 'เลือกเพลงแล้วกด Enter เพื่อเข้าคิว') : 'ยังไม่ได้เชื่อมต่อคลังเพลง' });
     pvCtx.drawImage(stage.canvas, 0, 0, pvCtx.canvas.width, pvCtx.canvas.height);
     if (tvCtx) tvCtx.drawImage(stage.canvas, 0, 0, W, H);
@@ -1570,7 +1615,7 @@ async function openSettings() {
   $('selTheme').value = settings.theme; $('chkAutoNext').checked = settings.autoNext; $('chkYtInAll').checked = settings.ytInAll; $('chkMonitor').checked = settings.monitorMic;
   renderSfSelect();
   $('appVer').textContent = APP_VERSION;
-  renderWallpapers(); $('chkShowTitle').checked = settings.showTitle; $('chkWpShuffle').checked = settings.wpShuffle; $('wpPool').value = settings.wpPool; $('wpFx').value = settings.imgFx; $('wpDrive').checked = settings.wpDrive; syncWpDrive(false); $('chkGroupDup').checked = settings.groupDup;
+  renderWallpapers(); $('chkShowTitle').checked = settings.showTitle; $('chkWpShuffle').checked = settings.wpShuffle; $('wpPool').value = settings.wpPool; $('wpFx').value = settings.imgFx; $('wpDrive').checked = settings.wpDrive; syncWpDrive(false); $('chkGroupDup').checked = settings.groupDup; $('chkPreload').checked = settings.preload; $('selSmooth').value = smoothPref; $('smoothInfo').textContent = smoothOn ? 'ตอนนี้: เปิด (บัฟเฟอร์เสียงใหญ่ขึ้น ภาพ 30 เฟรม/วินาที ขณะเล่น)' : 'ตอนนี้: ปิด';
   { let groups = 0, extra = 0; for (const n of dupCount.values()) if (n > 1) { groups++; extra += n - 1; }
     $('dupInfo').textContent = groups ? `พบเพลงชื่อและศิลปินซ้ำกัน ${groups.toLocaleString()} เพลง (เวอร์ชันเพิ่ม ${extra.toLocaleString()} ไฟล์ เช่น ต่างค่าย ต่างชนิดไฟล์ หรืออัปโหลดซ้ำ)` : 'ไม่พบเพลงซ้ำ'; }
   renderLibs(); renderYtChannels();
@@ -2212,7 +2257,7 @@ async function init() {
   } else showConnect();
 
   // 1) audio engine first (MP3/MP4 can play right away), 2) the MIDI soundfont in the background, with retries
-  try { await engine.init(null); }
+  try { await engine.init(null, { latencyHint: smoothOn ? 'playback' : 'interactive' }); }
   catch (e) { console.error(e); engineError = String(e.message || e); toast('เตรียมเครื่องเสียงไม่สำเร็จ: ' + engineError + ' (แตะจอแล้วลองเล่นใหม่)', { err: true, ms: 9000 }); }
   loadingMsg = null;
   sfPromise = loadDefaultSf();
@@ -2389,6 +2434,8 @@ function wire() {
   refreshMyImgs().then(() => { if (settings.wallpaper.startsWith('img:') && !myImgs.some((i) => 'img:' + i.key === settings.wallpaper)) { save('wallpaper', 'nebula'); stage.setWallpaper('nebula'); } });
   setTimeout(() => syncWpDrive(false), 4000);
   $('chkGroupDup').onchange = (e) => { save('groupDup', e.target.checked); applyFilter(); };
+  $('chkPreload').onchange = (e) => { save('preload', e.target.checked); renderQueue(); };
+  $('selSmooth').onchange = (e) => { LS.set('smooth', e.target.value); toast('เปลี่ยนโหมดลื่นแล้ว · ปิดแล้วเปิดแอปใหม่ (หรือรีเฟรช) เพื่อให้มีผล', { ms: 4500 }); };
   $('chkMonitor').onchange = (e) => { save('monitorMic', e.target.checked); engine.setMonitor(settings.monitorMic); };
   document.addEventListener('pointerdown', unlockMedia, { capture: true });
   document.addEventListener('keydown', unlockMedia, { capture: true, once: true });

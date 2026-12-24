@@ -190,9 +190,24 @@ export class Backend {
     return null;
   }
 
-  /** read a Drive file as bytes; cached on this device by id+version */
-  async file(id, version, onProgress) {
+  /** read a Drive file as bytes; cached on this device by id+version.
+   *  A file that is already downloading (queue preloading) is shared, not fetched twice. */
+  file(id, version, onProgress) {
     const key = `https://karaoke.cache/${id}?v=${encodeURIComponent(version || '')}`;
+    const fl = (this.inflight || (this.inflight = new Map()));
+    let job = fl.get(key);
+    if (!job) {
+      job = { listeners: new Set(), got: 0, total: 0 };
+      job.p = this._file(id, key, (g, t) => { job.got = g; job.total = t; for (const f of job.listeners) { try { f(g, t); } catch { } } })
+        .finally(() => fl.delete(key));
+      fl.set(key, job);
+    }
+    if (onProgress) { job.listeners.add(onProgress); if (job.got) onProgress(job.got, job.total); }
+    return job.p.finally(() => onProgress && job.listeners.delete(onProgress));
+  }
+  /** how much of a file that is downloading right now has arrived: {got, total} or null */
+  progressOf(id, version) { const j = this.inflight && this.inflight.get(`https://karaoke.cache/${id}?v=${encodeURIComponent(version || '')}`); return j ? { got: j.got, total: j.total } : null; }
+  async _file(id, key, onProgress) {
     let cache = null;
     try { cache = await caches.open(CACHE); const hit = await cache.match(key); if (hit) return new Uint8Array(await hit.arrayBuffer()); } catch { }
     const get = async (force) => {
@@ -204,7 +219,7 @@ export class Backend {
     if (!r.ok) throw new Error('โหลดไฟล์จาก Drive ไม่ได้ (' + r.status + ')');
     const total = +r.headers.get('content-length') || 0;
     let buf;
-    if (onProgress && r.body && r.body.getReader) {
+    if (r.body && r.body.getReader) {
       const rd = r.body.getReader(); const chunks = []; let got = 0;
       for (; ;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); got += value.length; onProgress(got, total); }
       buf = new Uint8Array(got); let o = 0; for (const c of chunks) { buf.set(c, o); o += c.length; }
