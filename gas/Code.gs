@@ -8,7 +8,7 @@ const PIN = '1234';            // รหัสผ่านที่ต้อง�
 const MUSIC_FOLDER = 'Karaoke'; // ชื่อโฟลเดอร์เพลงใน My Drive หรือ ID ของโฟลเดอร์ · หลายโฟลเดอร์คั่นด้วยจุลภาค เช่น 'Karaoke, เพลงที่แชร์มา' (ใช้โฟลเดอร์ที่คนอื่นแชร์ให้ได้)
 
 /* ============================================================ */
-const VERSION = '2.7';
+const VERSION = '2.8';
 const SHEET_NAME = 'Songs';
 const HEAD = ['id', 'file', 'folder', 'ext', 'kind', 'size', 'modified', 'code', 'title', 'artist', 'key', 'lyrId', 'curId', 'lrcId', 'status', 'parentId'];
 const FOLDER_SHEET = '_Folders';
@@ -1449,7 +1449,9 @@ function canWrite_() {
 }
 /** เลือกฟังก์ชันนี้แล้วกด Run 1 ครั้ง: Google จะขอสิทธิ์เขียนไฟล์ใน Drive (กดอนุญาต) แล้วทดสอบเขียนไฟล์ในโฟลเดอร์เพลง */
 function testWrite() {
+  // Google's consent screen lets each permission be unticked: ask again for the Drive one if it was left out
+  if (typeof ScriptApp.requireScopes === 'function') ScriptApp.requireScopes(ScriptApp.AuthMode.FULL, ['https://www.googleapis.com/auth/drive']);
   const r = canWrite_();
-  Logger.log(r.ok ? 'เขียนไฟล์ในโฟลเดอร์ "' + r.folder + '" ได้แล้ว ✔ ต่อไป: Deploy → Manage deployments → แก้ไข → New version → Deploy' : 'ยังเขียนไม่ได้: ' + r.error);
+  Logger.log(r.ok ? 'เขียนไฟล์ในโฟลเดอร์ "' + r.folder + '" ได้แล้ว ✔ ต่อไป: Deploy → Manage deployments → แก้ไข → New version → Deploy' : 'ยังเขียนไม่ได้: ' + r.error + ' — เปิด https://myaccount.google.com/connections → เลือกโปรเจกต์นี้ → ลบการเชื่อมต่อ แล้วกด Run testWrite ใหม่ และติ๊ก "เลือกทั้งหมด" ในหน้าขอสิทธิ์');
   return r;
 }
