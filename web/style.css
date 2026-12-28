@@ -1400,3 +1400,4 @@ body:has(#djModal:not([hidden])) .toast { pointer-events: none; opacity: .55; }
 .qst.ok { color: #8fe39b; background: rgba(80,200,110,.12); }
 .qst.ld { color: #ffd27a; background: rgba(255,200,90,.12); }
 .qst.bad { color: #ff9a8a; }
+.job-sub { white-space: pre-line; } .job.err .job-sub { color: #ffd9d0; font-size: 12.5px; line-height: 1.55; max-height: 46vh; overflow-y: auto; }

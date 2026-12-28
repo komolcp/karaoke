@@ -11,7 +11,7 @@ let myImgs = [];
 const thumbUrls = new Map();
 const sampler = new Sampler();
 let djBus = null;
-import { readPicked, buildSongs, checkDuplicates, uploadSongs, STATUS } from './addsongs.js';
+import { readPicked, buildSongs, checkDuplicates, uploadSongs, WRITE_STEPS, STATUS } from './addsongs.js';
 import { pickAndIndex, importFromPc } from './localimport.js';
 import { detectChords, chordName, namesFor, parseChord, chordsToText, chordsFromText, bestCapo, shown } from './chords.js';
 import { hydrateIcons, icon } from './icons.js';
@@ -28,7 +28,7 @@ import { Room } from './room.js';
 
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbw-jtYLPiLm7IkV1sxe_-nnYck-DBZ9Omb_pKQP_WibhWhbNMopftfRVl2RfHB6J8l59Q/exec';
 
-const APP_VERSION = '4.4.0';
+const APP_VERSION = '4.4.1';
 const $ = (id) => document.getElementById(id);
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const fmtMB = (b) => (b / 1048576).toFixed(b > 1e8 ? 0 : 1) + ' MB';
@@ -2605,6 +2605,10 @@ async function addUpload() {
   renderAdd();
   try {
     job.step(0);
+    // check first that Apps Script may write into the music folder: fail in a second with the fix, not after reading the whole pack
+    job.set({ pct: null, text: 'ตรวจสิทธิ์เขียนไฟล์ใน Drive…', sub: '' });
+    const cw = await be.post('canWrite').catch((e) => (/ไม่รู้จักคำสั่ง/.test(e.message) ? { ok: true, old: true } : { ok: false, error: e.message }));
+    if (!cw.ok) throw new Error('Apps Script ยังเขียนไฟล์ลงโฟลเดอร์เพลงใน Drive ไม่ได้\n' + WRITE_STEPS + '\nข้อความจาก Google: ' + cw.error);
     const r = await uploadSongs(be, pick, dest, (p) => {
       const frac = p.bytesTotal ? p.bytesDone / p.bytesTotal : p.done / p.total;
       if (p.phase === 'upload') for (const x of p.sending) x.up = 'sending';

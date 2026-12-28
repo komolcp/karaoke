@@ -8,7 +8,7 @@ const PIN = '1234';            // รหัสผ่านที่ต้อง�
 const MUSIC_FOLDER = 'Karaoke'; // ชื่อโฟลเดอร์เพลงใน My Drive หรือ ID ของโฟลเดอร์ · หลายโฟลเดอร์คั่นด้วยจุลภาค เช่น 'Karaoke, เพลงที่แชร์มา' (ใช้โฟลเดอร์ที่คนอื่นแชร์ให้ได้)
 
 /* ============================================================ */
-const VERSION = '2.6';
+const VERSION = '2.7';
 const SHEET_NAME = 'Songs';
 const HEAD = ['id', 'file', 'folder', 'ext', 'kind', 'size', 'modified', 'code', 'title', 'artist', 'key', 'lyrId', 'curId', 'lrcId', 'status', 'parentId'];
 const FOLDER_SHEET = '_Folders';
@@ -72,6 +72,7 @@ function doPost(e) {
       else if (b.a === 'favSet') out = setFavs_(b.items || [], String(b.by || ''));
       else if (b.a === 'importSheet') out = importSheet_(String(b.src || ''));
       else if (b.a === 'upload') out = uploadFiles_(String(b.dest || ''), b.files || []);
+      else if (b.a === 'canWrite') out = canWrite_();
       else if (b.a === 'addSongs') out = addSongs_(b.songs || []);
       else if (b.a === 'wpDelete') out = wpDelete_(String(b.id || ''));
       else if (b.a === 'musicAdd') out = musicAdd_(b.urls || [], String(b.album || ''));
@@ -1434,4 +1435,21 @@ function musicParseChapters_(desc) {
     if (m && m[2] && !/^(intro|outro)$/i.test(m[2].trim())) out.push(m[2].replace(/^[\s\-–—|:.]+/, '').trim());
   });
   return out;
+}
+
+
+/* ---------------- can this script write into the music folder? (checked before adding new songs) ---------------- */
+function canWrite_() {
+  const root = musicFolders_()[0];
+  try {
+    const f = Drive.Files.create({ name: '_ทดสอบสิทธิ์เขียน.txt', parents: [root.id] }, Utilities.newBlob('ok', 'text/plain', 'x.txt'), { supportsAllDrives: true, fields: 'id' });
+    try { Drive.Files.remove(f.id, { supportsAllDrives: true }); } catch (e) { try { Drive.Files.update({ trashed: true }, f.id, null, { supportsAllDrives: true }); } catch (e2) { } }
+    return { ok: true, folder: root.name };
+  } catch (e) { return { ok: false, folder: root.name, error: String(e && e.message || e) }; }
+}
+/** เลือกฟังก์ชันนี้แล้วกด Run 1 ครั้ง: Google จะขอสิทธิ์เขียนไฟล์ใน Drive (กดอนุญาต) แล้วทดสอบเขียนไฟล์ในโฟลเดอร์เพลง */
+function testWrite() {
+  const r = canWrite_();
+  Logger.log(r.ok ? 'เขียนไฟล์ในโฟลเดอร์ "' + r.folder + '" ได้แล้ว ✔ ต่อไป: Deploy → Manage deployments → แก้ไข → New version → Deploy' : 'ยังเขียนไม่ได้: ' + r.error);
+  return r;
 }

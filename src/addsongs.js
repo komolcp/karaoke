@@ -111,6 +111,7 @@ export async function buildSongs(entries, onStep) {
   return songs;
 }
 import { readTags } from './musiclib.js';
+export const WRITE_STEPS = "วิธีแก้ (ทำครั้งเดียว):\n① เปิดโปรเจกต์ Apps Script → ⚙ การตั้งค่าโปรเจกต์ → ติ๊ก “แสดงไฟล์ Manifest appsscript.json”\n② เปิด appsscript.json แล้ววางทับด้วยไฟล์ใหม่\n③ วาง Code.gs เวอร์ชัน 2.7 → เลือกฟังก์ชัน testWrite → กด Run → กดอนุญาตสิทธิ์ (ถ้าขึ้นคำเตือน กด ขั้นสูง → ไปที่โปรเจกต์)\n④ Deploy → จัดการการทำให้ใช้งานได้ → ✏ แก้ไข → เวอร์ชัน: เวอร์ชันใหม่ → Deploy";
 const tick = () => new Promise((r) => setTimeout(r, 0)); // let the screen repaint the progress
 const pick = (h) => { const o = {}; for (const k of ['title', 'artist', 'key', 'code']) if (h && h[k]) o[k] = String(h[k]).trim(); return o; };
 
@@ -191,7 +192,7 @@ export async function uploadSongs(be, songs, dest, onStep, stop) {
       try { up = await be.post('upload', { dest, files }); break; }
       catch (e) {
         if (/ไม่รู้จักคำสั่ง/.test(e.message)) throw new Error('ต้องอัปเดตโค้ด Apps Script เป็นเวอร์ชัน 2.1 ก่อน');
-        if (/insufficient|permission|scope|สิทธิ์/i.test(e.message)) throw new Error('Apps Script ยังไม่มีสิทธิ์เขียนไฟล์ลง Drive — อัปเดตโค้ด 2.1 แล้วกด Run ฟังก์ชันใดก็ได้ 1 ครั้งเพื่ออนุญาตสิทธิ์ใหม่ และ Deploy ใหม่');
+        if (/insufficient|permission|scope|สิทธิ์/i.test(e.message)) throw new Error('Apps Script ยังไม่มีสิทธิ์เขียนไฟล์ลง Drive\n' + WRITE_STEPS + '\nข้อความจาก Google: ' + e.message);
         if (t >= 2) throw e; await new Promise((r) => setTimeout(r, 4000));
       }
     }

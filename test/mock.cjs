@@ -104,7 +104,7 @@ function makeGas(codePath, driveIn, statePath) {
       },
       fetchAll: (reqs) => reqs.map((q) => { stats.fetches++; return resp(drive.handle('GET', q.url, q.headers || {})); }),
     },
-    Drive: { Files: { get: (id) => { const f = drive.byId.get(id); if (!f) throw new Error('nf'); return { id: f.id, name: f.name, parents: [f.parent] }; }, update: (res, id) => { const f = drive.byId.get(id); if (f && res.name) { f.name = res.name; stats.renames = (stats.renames || 0) + 1; } if (f && res.trashed) { try { fs.unlinkSync(path.join(drive.root, f.rel)); } catch { } drive.byId.delete(id); } return { id }; }, list: (o) => {
+    Drive: { Files: { remove: (id) => { const f = drive.byId.get(id); if (f) { try { fs.unlinkSync(path.join(drive.root, f.rel)); } catch { } drive.byId.delete(id); } stats.removes = (stats.removes || 0) + 1; }, get: (id) => { const f = drive.byId.get(id); if (!f) throw new Error('nf'); return { id: f.id, name: f.name, parents: [f.parent] }; }, update: (res, id) => { const f = drive.byId.get(id); if (f && res.name) { f.name = res.name; stats.renames = (stats.renames || 0) + 1; } if (f && res.trashed) { try { fs.unlinkSync(path.join(drive.root, f.rel)); } catch { } drive.byId.delete(id); } return { id }; }, list: (o) => {
       const u = new URL('http://x/drive/v3/files');
       u.searchParams.set('q', o.q);
       const r = drive.handle('GET', u.pathname + u.search, { Authorization: 'Bearer tok-1' });
